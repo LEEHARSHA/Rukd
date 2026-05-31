@@ -12,6 +12,7 @@ const TrainerSchema = new mongoose.Schema({
   govtIdUrl: { type: String }, // Placeholder for file upload URL
   profilePhoto: { type: String },
   experience: { type: Number, required: true },
+  specialization: { type: String, default: '' },
   status: {
     type: String,
     enum: ['Pending', 'Approved', 'Rejected'],

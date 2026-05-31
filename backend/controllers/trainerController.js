@@ -16,32 +16,64 @@ const generateAuthCode = () => {
 // @route   POST /api/trainer/trainees
 exports.createTrainee = async (req, res) => {
   try {
-    const { name, dob, gender, height, weight, goal, expiryDays } = req.body;
+    const { name, email, dob, gender, height, weight, goal, expiryDays, authorizationCode } = req.body;
 
-    const code = generateAuthCode();
+    const traineeExists = await Trainee.findOne({ email });
+    if (email && traineeExists) {
+      return res.status(400).json({ message: 'Trainee with this email already exists' });
+    }
+
+    const code = authorizationCode || generateAuthCode();
+
+    // Check if code already exists
+    const codeExists = await AuthorizationCode.findOne({ code });
+    if (codeExists) {
+      return res.status(400).json({ message: 'This authorization code is already in use. Please create a unique one.' });
+    }
 
     // Calculate expiry date
     const expiryDate = new Date();
     expiryDate.setDate(expiryDate.getDate() + (parseInt(expiryDays) || 30));
 
+    // Ensure goal matches enum: ['Bulk', 'Cut', 'Recomposition', 'Fat Loss']
+    let validGoal = goal;
+    const allowedGoals = ['Bulk', 'Cut', 'Recomposition', 'Fat Loss'];
+    if (!allowedGoals.includes(goal)) {
+        validGoal = 'Fat Loss'; // Default if not matched
+    }
+
+    // Ensure gender matches enum: ['Male', 'Female', 'Other']
+    let validGender = gender;
+    const allowedGenders = ['Male', 'Female', 'Other'];
+    if (!allowedGenders.includes(gender)) {
+        validGender = 'Male';
+    }
+
     const trainee = await Trainee.create({
       name,
-      dob,
-      gender,
-      height,
-      weight,
-      goal,
+      email,
+      dob: dob || new Date('2000-01-01'),
+      gender: validGender,
+      height: height || 0,
+      weight: weight || 0,
+      goal: validGoal,
       trainer: req.user._id,
       authorizationCode: code
     });
 
-    await AuthorizationCode.create({
-      code,
-      trainer: req.user._id,
-      traineeName: name,
-      traineeDob: dob,
-      expiryDate
-    });
+    try {
+      await AuthorizationCode.create({
+        code,
+        trainer: req.user._id,
+        traineeName: name,
+        traineeDob: dob || new Date('2000-01-01'),
+        expiryDate
+      });
+    } catch (authError) {
+      // Clean up pre-created trainee document if code generation fails
+      await Trainee.findByIdAndDelete(trainee._id);
+      throw authError;
+    }
 
     res.status(201).json({
       message: 'Trainee created successfully',
@@ -49,6 +81,7 @@ exports.createTrainee = async (req, res) => {
       code
     });
   } catch (error) {
+    console.error('Create Trainee Error:', error);
     res.status(500).json({ message: error.message });
   }
 };

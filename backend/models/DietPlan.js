@@ -2,7 +2,8 @@ const mongoose = require('mongoose');
 
 const DietPlanSchema = new mongoose.Schema({
   trainee: { type: mongoose.Schema.Types.ObjectId, ref: 'Trainee', required: true },
-  trainer: { type: mongoose.Schema.Types.ObjectId, ref: 'Trainer', required: true },
+  trainer: { type: mongoose.Schema.Types.ObjectId, ref: 'Trainer' },
+  day: { type: String, required: true }, // 'Monday', 'Tuesday', etc.
   bmr: { type: Number },
   tdee: { type: Number },
   targetCalories: { type: Number },
@@ -11,12 +12,22 @@ const DietPlanSchema = new mongoose.Schema({
     carbs: { type: Number },
     fat: { type: Number }
   },
-  meals: [{
-    time: { type: String },
-    type: { type: String, enum: ['Veg', 'Non-Veg'] },
-    description: { type: String }
+  mealPlan: [{
+    type: { type: String }, // Breakfast, Snack, etc.
+    foodName: { type: String },
+    quantity: { type: String },
+    calories: { type: Number },
+    protein: { type: Number },
+    carbs: { type: Number },
+    fats: { type: Number },
+    status: { type: String, default: 'Pending' }
   }],
-  supplements: [{ type: String }],
+  supplements: [{
+    name: { type: String },
+    dosage: { type: String },
+    timing: { type: String }
+  }],
+  waterTarget: { type: Number },
   createdAt: { type: Date, default: Date.now }
 });
 

@@ -6,6 +6,9 @@ const router = express.Router();
 router.use(protect);
 router.use(authorize('trainer'));
 
+router.get('/profile', require('../controllers/settingsController').getTrainerProfile);
+router.put('/profile', require('../controllers/settingsController').updateTrainerProfile);
+
 router.route('/trainees')
   .post(createTrainee)
   .get(getTrainees);
@@ -18,5 +21,8 @@ router.get('/trainee-comparison/:traineeId', require('../controllers/trainerCont
 
 router.post('/workout', require('../controllers/trainerController').updateWorkout);
 router.post('/diet', require('../controllers/trainerController').updateDiet);
+
+router.post('/generate-workout/:traineeId', require('../controllers/workoutController').generateSmartWorkout);
+router.post('/assign-diet/:traineeId', require('../controllers/dietController').assignDietPlan);
 
 module.exports = router;
