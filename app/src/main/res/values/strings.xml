@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">LG fitness</string>
+    <string name="app_name">Fitness Species</string>
+    <string name="app_subtitle">Powered by RUKD</string>
 </resources>

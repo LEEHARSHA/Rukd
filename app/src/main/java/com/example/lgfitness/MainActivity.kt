@@ -48,17 +48,30 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.lgfitness.ai.AiCoachScreen
 import com.example.lgfitness.ui.theme.LGFitnessTheme
 import com.example.lgfitness.ui.theme.NeonGreen
 import com.example.lgfitness.ui.theme.SurfaceGray
 import kotlinx.coroutines.delay
-
+import android.content.Intent
+import android.app.Activity
+import android.widget.Toast
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.Canvas
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.auth.api.signin.GoogleSignIn
 import java.util.Locale
 
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import coil.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
+
+import androidx.activity.result.ActivityResult
+import com.example.lgfitness.network.GoogleSignInRequest
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
 
 const val BASE_URL = "http://10.0.2.2:5000" // Use 10.0.2.2 for Android Emulator to hit localhost
 
@@ -71,120 +84,439 @@ sealed class Screen {
     object TraineeDashboard : Screen()
     object TrainerVerification : Screen()
     object AdminDashboard : Screen()
+    object Onboarding : Screen()
+    object SelfGuidedDashboard : Screen()
+    object DynamicWorkout : Screen()
+    object NutritionDashboard : Screen()
+    object ProgressTracking : Screen()
+    object Settings : Screen()
+    object WaterHistory : Screen()
+    object AiCoach : Screen()
+    data class DynamicExerciseDetail(val exercise: com.example.lgfitness.network.DynamicExercise) : Screen()
     data class ManageTrainee(val trainee: com.example.lgfitness.network.Trainee) : Screen()
     data class ExerciseList(val workoutPlan: com.example.lgfitness.network.WorkoutPlan) : Screen()
 }
 
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent {
-            LGFitnessTheme {
-                val viewModel: MainViewModel = viewModel()
-                var currentScreen by remember { mutableStateOf<Screen>(Screen.Splash) }
-                
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    AnimatedContent(
-                        targetState = currentScreen,
-                        transitionSpec = {
-                            fadeIn(animationSpec = tween(500)) togetherWith fadeOut(animationSpec = tween(500))
-                        },
-                        label = "ScreenTransition"
-                    ) { screen ->
-                        when (screen) {
-                            is Screen.Splash -> SplashScreen { currentScreen = Screen.RoleSelection }
-                            is Screen.RoleSelection -> RoleSelectionScreen(
-                                onTrainerClick = { currentScreen = Screen.TrainerLogin },
-                                onTraineeClick = { currentScreen = Screen.TraineeLogin }
-                            )
-                            is Screen.TrainerLogin -> LoginScreen(
-                                viewModel = viewModel,
-                                title = "Coach Login",
-                                subtitle = "Manage your athletes",
-                                onLogin = {
-                                    when (viewModel.authResponse?.role) {
-                                        "admin" -> currentScreen = Screen.AdminDashboard
-                                        else -> {
-                                            if (viewModel.authResponse?.status == "Approved") {
-                                                currentScreen = Screen.TrainerDashboard
-                                            } else {
-                                                currentScreen = Screen.TrainerVerification
-                                            }
-                                        }
-                                    }
-                                },
-                                onBack = { currentScreen = Screen.RoleSelection }
-                            )
-                            is Screen.TraineeLogin -> TraineeAuthScreen(
-                                viewModel = viewModel,
-                                onLogin = { currentScreen = Screen.TraineeDashboard },
-                                onBack = { currentScreen = Screen.RoleSelection }
-                            )
-                            is Screen.TrainerVerification -> TrainerVerificationScreen(
-                                viewModel = viewModel,
-                                onLogout = { currentScreen = Screen.RoleSelection },
-                                onApproved = { currentScreen = Screen.TrainerDashboard }
-                            )
-                            is Screen.TrainerDashboard -> TrainerDashboardScreen(
-                                viewModel = viewModel,
-                                onLogout = { currentScreen = Screen.RoleSelection },
-                                onTraineeClick = { trainee -> currentScreen = Screen.ManageTrainee(trainee) }
-                            )
-                            is Screen.TraineeDashboard -> TraineeDashboardScreen(
-                                viewModel = viewModel,
-                                onLogout = { currentScreen = Screen.RoleSelection },
-                                onViewExercises = { workoutPlan -> currentScreen = Screen.ExerciseList(workoutPlan) }
-                            )
-                            is Screen.ManageTrainee -> ManageTraineeScreen(
-                                trainee = screen.trainee,
-                                viewModel = viewModel,
-                                onBack = { currentScreen = Screen.TrainerDashboard }
-                            )
-                            is Screen.AdminDashboard -> AdminDashboardScreen(
-                                viewModel = viewModel,
-                                onLogout = { currentScreen = Screen.RoleSelection }
-                            )
-                            is Screen.ExerciseList -> ExerciseListScreen(
-                                workoutPlan = screen.workoutPlan,
-                                onBack = { currentScreen = Screen.TraineeDashboard }
-                            )
-                        }
-                    }
-                }
+/** Route to the correct dashboard after any successful auth (email or Google). */
+private fun screenAfterAuth(auth: com.example.lgfitness.network.AuthResponse): Screen {
+    val role = SessionManager.normalizeRole(auth.role) ?: "trainee"
+    return when (role) {
+        "admin" -> Screen.AdminDashboard
+        "trainer" -> {
+            if (auth.status == "Approved" || auth.status == "Pending") {
+                Screen.TrainerDashboard
+            } else {
+                Screen.TrainerVerification
+            }
+        }
+        else -> {
+            if (auth.onboardingCompleted) {
+                if (auth.trainingMode == "SELF_GUIDED") Screen.SelfGuidedDashboard
+                else Screen.TraineeDashboard
+            } else {
+                Screen.Onboarding
             }
         }
     }
 }
 
-@Composable
-fun SplashScreen(onNext: () -> Unit) {
-    LaunchedEffect(Unit) {
-        delay(2000)
-        onNext()
-    }
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "RUKD",
-                style = MaterialTheme.typography.displayLarge,
-                fontWeight = FontWeight.Black,
-                color = Color.White,
-                letterSpacing = 8.sp
-            )
-            Text(
-                text = "FITNESS",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = NeonGreen,
-                letterSpacing = 4.sp
-            )
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        android.util.Log.d(
+            "GEMINI_TEST",
+            BuildConfig.GEMINI_API_KEY.take(10)
+        )
+        GoogleAuthManager.initialize(this)
+        enableEdgeToEdge()
+        setContent {
+            LGFitnessTheme {
+                val viewModel: MainViewModel = viewModel()
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+                LaunchedEffect(Unit) {
+                    viewModel.initializeHealthConnect(this@MainActivity)
+                }
+
+                LaunchedEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                            viewModel.checkHealthPermissions()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                }
+
+                var currentScreen by remember { mutableStateOf<Screen>(Screen.Splash) }
+                var settingsBackScreen by remember { mutableStateOf<Screen>(Screen.RoleSelection) }
+                var googleSignInRequestedRole by remember { mutableStateOf("trainee") }
+
+                val openSettings: () -> Unit = {
+                    settingsBackScreen = currentScreen
+                    currentScreen = Screen.Settings
+                }
+
+                val context = androidx.compose.ui.platform.LocalContext.current
+
+                val googleSignInLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    fun showToast(msg: String) {
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+
+                    android.util.Log.d("RUKD_LOG", "GOOGLE_ACTIVITY_RESULT code=${result.resultCode}")
+
+                    when (result.resultCode) {
+                        Activity.RESULT_OK -> {
+                            try {
+                                val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+                                    .getResult(ApiException::class.java)
+                                val email = account.email
+                                android.util.Log.d(
+                                    "RUKD_LOG",
+                                    "GOOGLE_ACCOUNT_SELECTED email=$email id=${account.id} hasToken=${account.idToken != null}"
+                                )
+
+                                if (email.isNullOrBlank()) {
+                                    val msg = "This Google account has no email address."
+                                    viewModel.errorMessage = msg
+                                    showToast(msg)
+                                    return@rememberLauncherForActivityResult
+                                }
+
+                                viewModel.completeGoogleSignIn(
+                                    context = context,
+                                    email = email,
+                                    displayName = account.displayName,
+                                    googleUid = account.id ?: "",
+                                    idToken = account.idToken,
+                                    requestedRole = googleSignInRequestedRole
+                                ) { signInResult ->
+                                    when (signInResult) {
+                                        is MainViewModel.GoogleSignInResult.Success -> {
+                                            showToast("Welcome, ${signInResult.auth.name}!")
+                                            currentScreen = screenAfterAuth(signInResult.auth)
+                                        }
+                                        is MainViewModel.GoogleSignInResult.NotRegistered -> {
+                                            showToast("This Google account is not registered.")
+                                        }
+                                        is MainViewModel.GoogleSignInResult.Error -> {
+                                            showToast(signInResult.message)
+                                        }
+                                    }
+                                }
+                            } catch (e: ApiException) {
+                                android.util.Log.e("RUKD_LOG", "API EXCEPTION: ${e.statusCode}", e)
+                                val msg = "Google Sign-In failed: ${e.message}"
+                                viewModel.errorMessage = msg
+                                showToast(msg)
+                            } catch (e: Exception) {
+                                android.util.Log.e("RUKD_LOG", "GOOGLE_SIGN_IN_ERROR: ${e.message}", e)
+                                val msg = e.localizedMessage ?: "Google Sign-In failed"
+                                viewModel.errorMessage = msg
+                                showToast(msg)
+                            }
+                        }
+                        Activity.RESULT_CANCELED -> {
+                            android.util.Log.d("RUKD_LOG", "GOOGLE_SIGN_IN_CANCELLED")
+                        }
+                        else -> {
+                            android.util.Log.e("RUKD_LOG", "GOOGLE_SIGN_IN_FAILED code=${result.resultCode}")
+                            showToast("Google Sign-In was not completed")
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = currentScreen,
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(500)) togetherWith fadeOut(animationSpec = tween(500))
+                            },
+                            label = "ScreenTransition"
+                        ) { screen ->
+                            when (screen) {
+                                is Screen.Splash -> SplashScreen(
+                                    viewModel = viewModel,
+                                    onAutoLoginSuccess = { role ->
+                                        when (role) {
+                                            "admin" -> currentScreen = Screen.AdminDashboard
+                                            "trainer" -> {
+                                                if (viewModel.authResponse?.status == "Approved" || viewModel.authResponse?.status == "Pending") {
+                                                    currentScreen = Screen.TrainerDashboard
+                                                } else {
+                                                    currentScreen = Screen.TrainerVerification
+                                                }
+                                            }
+                                            "trainee" -> {
+                                                if (viewModel.authResponse?.onboardingCompleted == true) {
+                                                    if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                                        currentScreen = Screen.SelfGuidedDashboard
+                                                    } else {
+                                                        currentScreen = Screen.TraineeDashboard
+                                                    }
+                                                } else {
+                                                    currentScreen = Screen.Onboarding
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onNext = { currentScreen = Screen.RoleSelection }
+                                )
+                                is Screen.RoleSelection -> RoleSelectionScreen(
+                                    onTrainerClick = { currentScreen = Screen.TrainerLogin },
+                                    onTraineeClick = { currentScreen = Screen.TraineeLogin }
+                                )
+                                is Screen.TrainerLogin -> LoginScreen(
+                                    viewModel = viewModel,
+                                    appContext = context,
+                                    title = "Coach Login",
+                                    subtitle = "Manage your athletes",
+                                    onLogin = {
+                                        when (viewModel.authResponse?.role) {
+                                            "admin" -> currentScreen = Screen.AdminDashboard
+                                            else -> {
+                                                if (viewModel.authResponse?.status == "Approved" || viewModel.authResponse?.status == "Pending") {
+                                                    currentScreen = Screen.TrainerDashboard
+                                                } else {
+                                                    currentScreen = Screen.TrainerVerification
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onGoogleSignIn = {
+                                        googleSignInRequestedRole = "trainer"
+                                        android.util.Log.d("RUKD_LOG", "GOOGLE_LOGIN_START role=trainer")
+                                        googleSignInLauncher.launch(GoogleAuthManager.getSignInIntent())
+                                    },
+                                    onBack = { currentScreen = Screen.RoleSelection }
+                                )
+                                is Screen.TraineeLogin -> TraineeAuthScreen(
+                                    viewModel = viewModel,
+                                    appContext = context,
+                                    onLogin = {
+                                        if (viewModel.authResponse?.onboardingCompleted == true) {
+                                            if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                                currentScreen = Screen.SelfGuidedDashboard
+                                            } else {
+                                                currentScreen = Screen.TraineeDashboard
+                                            }
+                                        } else {
+                                            currentScreen = Screen.Onboarding
+                                        }
+                                    },
+                                    onGoogleSignIn = {
+                                        googleSignInRequestedRole = "trainee"
+                                        android.util.Log.d("RUKD_LOG", "GOOGLE_LOGIN_START role=trainee")
+                                        googleSignInLauncher.launch(GoogleAuthManager.getSignInIntent())
+                                    },
+                                    onBack = { currentScreen = Screen.RoleSelection }
+                                )
+                                is Screen.TrainerVerification -> TrainerVerificationScreen(
+                                    viewModel = viewModel,
+                                    onLogout = { viewModel.logout(context) { currentScreen = Screen.RoleSelection } },
+                                    onApproved = { currentScreen = Screen.TrainerDashboard }
+                                )
+                                is Screen.TrainerDashboard -> TrainerDashboardScreen(
+                                    viewModel = viewModel,
+                                    onOpenSettings = openSettings,
+                                    onTraineeClick = { trainee -> currentScreen = Screen.ManageTrainee(trainee) }
+                                )
+                                is Screen.TraineeDashboard -> TraineeDashboardScreen(
+                                    viewModel = viewModel,
+                                    onOpenSettings = openSettings,
+                                    onViewExercises = { workoutPlan -> currentScreen = Screen.ExerciseList(workoutPlan) },
+                                    onOpenDynamicWorkout = { currentScreen = Screen.DynamicWorkout },
+                                    onOpenNutrition = { currentScreen = Screen.NutritionDashboard },
+                                    onOpenProgress = { currentScreen = Screen.ProgressTracking },
+                                    onOpenWaterHistory = { currentScreen = Screen.WaterHistory },
+                                    onOpenAiCoach = { currentScreen = Screen.AiCoach }
+                                )
+                                is Screen.ProgressTracking -> ProgressTrackingScreen(
+                                    viewModel = viewModel,
+                                    onBack = { currentScreen = Screen.TraineeDashboard }
+                                )
+                                is Screen.NutritionDashboard -> DynamicNutritionDashboardScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        currentScreen = if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                            Screen.SelfGuidedDashboard
+                                        } else {
+                                            Screen.TraineeDashboard
+                                        }
+                                    }
+                                )
+                                is Screen.ManageTrainee -> ManageTraineeScreen(
+                                    trainee = screen.trainee,
+                                    viewModel = viewModel,
+                                    onBack = { currentScreen = Screen.TrainerDashboard }
+                                )
+                                is Screen.AdminDashboard -> AdminDashboardScreen(
+                                    viewModel = viewModel,
+                                    onLogout = { viewModel.logout(context) { currentScreen = Screen.RoleSelection } }
+                                )
+                                is Screen.Onboarding -> OnboardingScreen(
+                                    viewModel = viewModel,
+                                    onComplete = {
+                                        if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                            currentScreen = Screen.SelfGuidedDashboard
+                                        } else {
+                                            currentScreen = Screen.TraineeDashboard
+                                        }
+                                    }
+                                )
+                                is Screen.SelfGuidedDashboard -> TraineeDashboardScreen(
+                                    viewModel = viewModel,
+                                    onOpenSettings = openSettings,
+                                    onViewExercises = { },
+                                    onOpenDynamicWorkout = { currentScreen = Screen.DynamicWorkout },
+                                    onOpenNutrition = { currentScreen = Screen.NutritionDashboard },
+                                    onOpenProgress = { currentScreen = Screen.ProgressTracking },
+                                    onOpenWaterHistory = { currentScreen = Screen.WaterHistory },
+                                    onOpenAiCoach = { currentScreen = Screen.AiCoach }
+                                )
+                                is Screen.WaterHistory -> WaterHistoryScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        currentScreen = if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                            Screen.SelfGuidedDashboard
+                                        } else {
+                                            Screen.TraineeDashboard
+                                        }
+                                    }
+                                )
+                                is Screen.AiCoach -> AiCoachScreen(
+                                    mainViewModel = viewModel,
+                                    onBack = {
+                                        currentScreen = if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                            Screen.SelfGuidedDashboard
+                                        } else {
+                                            Screen.TraineeDashboard
+                                        }
+                                    }
+                                )
+                                is Screen.Settings -> SettingsScreen(
+                                    viewModel = viewModel,
+                                    onBack = { currentScreen = settingsBackScreen },
+                                    onLogout = {
+                                        viewModel.logout(context) { currentScreen = Screen.RoleSelection }
+                                    }
+                                )
+                                is Screen.DynamicWorkout -> DynamicWorkoutScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        currentScreen = if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+                                            Screen.SelfGuidedDashboard
+                                        } else {
+                                            Screen.TraineeDashboard
+                                        }
+                                    },
+                                    onExerciseClick = { ex -> currentScreen = Screen.DynamicExerciseDetail(ex) }
+                                )
+                                is Screen.DynamicExerciseDetail -> DynamicExerciseDetailScreen(
+                                    exercise = screen.exercise,
+                                    onBack = { currentScreen = Screen.DynamicWorkout }
+                                )
+                                is Screen.ExerciseList -> ExerciseListScreen(
+                                    workoutPlan = screen.workoutPlan,
+                                    onBack = { currentScreen = Screen.TraineeDashboard }
+                                )
+                            }
+                        }
+
+                        if (viewModel.isLoading && (currentScreen is Screen.TraineeLogin || currentScreen is Screen.TrainerLogin)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.6f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator(color = NeonGreen)
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        viewModel.googleSignInStatusMessage ?: "Signing in…",
+                                        color = Color.White,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (viewModel.showGoogleRegisterDialog && viewModel.pendingGoogleAccount != null) {
+                            AlertDialog(
+                                onDismissRequest = {
+                                    viewModel.showGoogleRegisterDialog = false
+                                    viewModel.pendingGoogleAccount = null
+                                },
+                                title = {
+                                    Text(
+                                        text = "Account Not Registered",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 20.sp
+                                    )
+                                },
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = "This Google account is not registered.",
+                                            color = Color.Gray,
+                                            fontSize = 16.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "Would you like to automatically register a new account?",
+                                            color = Color.White,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            viewModel.registerGoogleUser(
+                                                context,
+                                                role = viewModel.pendingGoogleSignInRole
+                                            ) { signInResult ->
+                                                if (signInResult is MainViewModel.GoogleSignInResult.Success) {
+                                                    currentScreen = screenAfterAuth(signInResult.auth)
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        if (viewModel.isLoading) {
+                                            CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp))
+                                        } else {
+                                            Text("Register", color = Color.Black, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.showGoogleRegisterDialog = false
+                                            viewModel.pendingGoogleAccount = null
+                                        }
+                                    ) {
+                                        Text("Cancel", color = NeonGreen)
+                                    }
+                                },
+                                containerColor = SurfaceGray,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.border(1.dp, NeonGreen.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -270,20 +602,22 @@ fun RoleButton(title: String, subtitle: String, icon: ImageVector, onClick: () -
 }
 
 @Composable
-fun TraineeAuthScreen(viewModel: MainViewModel, onLogin: () -> Unit, onBack: () -> Unit) {
+fun TraineeAuthScreen(viewModel: MainViewModel, appContext: android.content.Context, onLogin: () -> Unit, onGoogleSignIn: () -> Unit, onBack: () -> Unit) {
     var isRegistering by remember { mutableStateOf(false) }
 
     if (isRegistering) {
         TraineeRegisterScreen(viewModel, onBack = { isRegistering = false })
     } else {
-        TraineeLoginScreen(viewModel, onLogin = onLogin, onRegister = { isRegistering = true }, onBack = onBack)
+        TraineeLoginScreen(viewModel, appContext, onLogin = onLogin, onRegister = { isRegistering = true }, onGoogleSignIn = onGoogleSignIn, onBack = onBack)
     }
 }
 
 @Composable
-fun TraineeLoginScreen(viewModel: MainViewModel, onLogin: () -> Unit, onRegister: () -> Unit, onBack: () -> Unit) {
+fun TraineeLoginScreen(viewModel: MainViewModel, appContext: android.content.Context, onLogin: () -> Unit, onRegister: () -> Unit, onGoogleSignIn: () -> Unit, onBack: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var loginByCode by remember { mutableStateOf(true) }
 
     Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         IconButton(onClick = onBack, modifier = Modifier.padding(top = 16.dp)) {
@@ -291,35 +625,53 @@ fun TraineeLoginScreen(viewModel: MainViewModel, onLogin: () -> Unit, onRegister
         }
         Spacer(modifier = Modifier.height(24.dp))
         Text("Trainee Login", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = Color.White)
-        Text("Enter your credentials to access your dashboard.", color = Color.Gray)
+        Text(if (loginByCode) "Enter your RUKD code to log in." else "Enter your credentials to access your dashboard.", color = Color.Gray)
         Spacer(modifier = Modifier.height(32.dp))
 
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email") },
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = NeonGreen,
-                unfocusedBorderColor = Color.Gray
+        if (loginByCode) {
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                label = { Text("RUKD Code (e.g. RUKD-XXXX-XXXX)") },
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = NeonGreen,
+                    unfocusedBorderColor = Color.Gray
+                ),
+                shape = RoundedCornerShape(16.dp)
             )
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = NeonGreen,
-                unfocusedBorderColor = Color.Gray
+        } else {
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text("Email") },
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = NeonGreen,
+                    unfocusedBorderColor = Color.Gray
+                ),
+                shape = RoundedCornerShape(16.dp)
             )
-        )
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Password") },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = NeonGreen,
+                    unfocusedBorderColor = Color.Gray
+                ),
+                shape = RoundedCornerShape(16.dp)
+            )
+        }
 
         viewModel.errorMessage?.let {
             Spacer(modifier = Modifier.height(8.dp))
@@ -328,11 +680,17 @@ fun TraineeLoginScreen(viewModel: MainViewModel, onLogin: () -> Unit, onRegister
 
         Spacer(modifier = Modifier.height(24.dp))
         Button(
-            onClick = { viewModel.loginTrainee(TraineeLoginRequest(email, password), onLogin) },
+            onClick = {
+                if (loginByCode) {
+                    viewModel.loginTrainee(appContext, TraineeLoginRequest(code = code), onLogin)
+                } else {
+                    viewModel.loginTrainee(appContext, TraineeLoginRequest(email = email, password = password), onLogin)
+                }
+            },
             modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
             shape = RoundedCornerShape(16.dp),
-            enabled = email.isNotEmpty() && password.isNotEmpty() && !viewModel.isLoading
+            enabled = (if (loginByCode) code.isNotEmpty() else (email.isNotEmpty() && password.isNotEmpty())) && !viewModel.isLoading
         ) {
             if (viewModel.isLoading) {
                 CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(24.dp))
@@ -342,10 +700,46 @@ fun TraineeLoginScreen(viewModel: MainViewModel, onLogin: () -> Unit, onRegister
         }
 
         TextButton(
+            onClick = { loginByCode = !loginByCode },
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
+        ) {
+            Text(if (loginByCode) "Login with Email & Password" else "Login with RUKD Code", color = NeonGreen)
+        }
+
+        TextButton(
             onClick = onRegister,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp)
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
         ) {
             Text("Don't have an account? Request access", color = NeonGreen)
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(color = Color.DarkGray, modifier = Modifier.padding(horizontal = 32.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = onGoogleSignIn,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White
+            ),
+            shape = RoundedCornerShape(16.dp),
+            enabled = !viewModel.isLoading
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Sign in with Google",
+                    color = Color.Black,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        viewModel.errorMessage?.let { msg ->
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(msg, color = Color(0xFFFF6B6B), fontSize = 13.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -437,7 +831,7 @@ fun TraineeRegisterScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-fun LoginScreen(viewModel: MainViewModel, title: String, subtitle: String, onLogin: () -> Unit, onBack: () -> Unit) {
+fun LoginScreen(viewModel: MainViewModel, appContext: android.content.Context, title: String, subtitle: String, onLogin: () -> Unit, onGoogleSignIn: () -> Unit, onBack: () -> Unit) {
     var isRegistering by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -528,12 +922,13 @@ fun LoginScreen(viewModel: MainViewModel, title: String, subtitle: String, onLog
             onClick = {
                 if (isRegistering) {
                     viewModel.registerTrainer(
+                        appContext,
                         com.example.lgfitness.network.RegisterTrainerRequest(
                             name, email, password, phone, gymName, gymAddress, experience
                         ), onLogin
                     )
                 } else {
-                    viewModel.loginTrainer(com.example.lgfitness.network.TrainerLoginRequest(email, password), onLogin)
+                    viewModel.loginTrainer(appContext, com.example.lgfitness.network.TrainerLoginRequest(email, password), onLogin)
                 }
             },
             modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -558,6 +953,35 @@ fun LoginScreen(viewModel: MainViewModel, title: String, subtitle: String, onLog
                 color = NeonGreen
             )
         }
+
+        if (!isRegistering) {
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = Color.DarkGray, modifier = Modifier.padding(horizontal = 32.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = onGoogleSignIn,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White
+                ),
+                shape = RoundedCornerShape(16.dp),
+                enabled = !viewModel.isLoading
+            ) {
+                Text(
+                    text = "Sign in with Google",
+                    color = Color.Black,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            viewModel.errorMessage?.let { msg ->
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(msg, color = Color(0xFFFF6B6B), fontSize = 13.sp, textAlign = TextAlign.Center)
+            }
+        }
     }
 }
 
@@ -568,7 +992,9 @@ fun TrainerVerificationScreen(viewModel: MainViewModel, onLogout: () -> Unit, on
         uri?.let {
             val file = uriToFile(context, it)
             file?.let { f ->
-                viewModel.uploadTrainerId(f) {}
+                viewModel.uploadTrainerId(f) {
+                    onApproved()
+                }
             }
         }
     }
@@ -580,10 +1006,10 @@ fun TrainerVerificationScreen(viewModel: MainViewModel, onLogout: () -> Unit, on
     ) {
         Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(80.dp))
         Spacer(modifier = Modifier.height(24.dp))
-        Text("Account Verification", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("Coach Verification", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            "To maintain a high-end environment, we verify all coaches manually. Please upload a clear photo of your Government ID.",
+            "To start managing your athletes, please upload your GST certificate or any Government recognized coaching certificate.",
             color = Color.Gray,
             textAlign = TextAlign.Center
         )
@@ -598,7 +1024,7 @@ fun TrainerVerificationScreen(viewModel: MainViewModel, onLogout: () -> Unit, on
             Column(modifier = Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.CloudUpload, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(48.dp))
                 Spacer(modifier = Modifier.height(16.dp))
-                Text("Upload Government ID", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Upload GST / Certificate", fontWeight = FontWeight.Bold, color = Color.White)
                 Text(".jpg, .png accepted", color = Color.Gray, fontSize = 12.sp)
             }
         }
@@ -620,7 +1046,7 @@ fun TrainerVerificationScreen(viewModel: MainViewModel, onLogout: () -> Unit, on
 }
 
 @Composable
-fun TrainerDashboardScreen(viewModel: MainViewModel, onLogout: () -> Unit, onTraineeClick: (com.example.lgfitness.network.Trainee) -> Unit) {
+fun TrainerDashboardScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit, onTraineeClick: (com.example.lgfitness.network.Trainee) -> Unit) {
     var showAddTraineeDialog by remember { mutableStateOf(false) }
     var showCodeDialog by remember { mutableStateOf(false) }
 
@@ -645,8 +1071,8 @@ fun TrainerDashboardScreen(viewModel: MainViewModel, onLogout: () -> Unit, onTra
                     Text("Hello,", color = Color.Gray)
                     Text(viewModel.authResponse?.name ?: "Coach", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
                 }
-                IconButton(onClick = onLogout, modifier = Modifier.background(SurfaceGray, CircleShape)) {
-                    Icon(Icons.Default.Settings, contentDescription = null, tint = Color.White)
+                IconButton(onClick = onOpenSettings, modifier = Modifier.background(SurfaceGray, CircleShape)) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White)
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
@@ -778,12 +1204,14 @@ fun ActivateTraineeDialog(trainee: com.example.lgfitness.network.Trainee, viewMo
 @Composable
 fun AddTraineeDialog(viewModel: MainViewModel, onDismiss: () -> Unit, onSuccess: () -> Unit) {
     var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var dob by remember { mutableStateOf("2000-01-01") }
     var gender by remember { mutableStateOf("Male") }
     var height by remember { mutableStateOf("") }
     var weight by remember { mutableStateOf("") }
-    var goal by remember { mutableStateOf("Weight Loss") }
+    var goal by remember { mutableStateOf("Fat Loss") }
     var expiryDays by remember { mutableStateOf("30") }
+    var authCode by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -801,10 +1229,29 @@ fun AddTraineeDialog(viewModel: MainViewModel, onDismiss: () -> Unit, onSuccess:
                 }
                 item {
                     OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email Address") },
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = authCode,
+                        onValueChange = { authCode = it },
+                        label = { Text("RUKD Code (e.g., RUKD-1234)") },
+                        placeholder = { Text("Create unique code") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    OutlinedTextField(
                         value = height,
                         onValueChange = { height = it },
                         label = { Text("Height (cm)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
                 }
                 item {
@@ -812,23 +1259,48 @@ fun AddTraineeDialog(viewModel: MainViewModel, onDismiss: () -> Unit, onSuccess:
                         value = weight,
                         onValueChange = { weight = it },
                         label = { Text("Weight (kg)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
                 }
                 item {
-                    OutlinedTextField(
-                        value = goal,
-                        onValueChange = { goal = it },
-                        label = { Text("Fitness Goal") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    var expanded by remember { mutableStateOf(false) }
+                    val goals = listOf("Fat Loss", "Bulk", "Cut", "Recomposition")
+                    ExposedDropdownMenuBox(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = !expanded }
+                    ) {
+                        OutlinedTextField(
+                            value = goal,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Fitness Goal") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            goals.forEach { selectionOption ->
+                                DropdownMenuItem(
+                                    text = { Text(selectionOption) },
+                                    onClick = {
+                                        goal = selectionOption
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
                 item {
                     OutlinedTextField(
                         value = expiryDays,
                         onValueChange = { expiryDays = it },
                         label = { Text("Plan Validity (Days)") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
                 }
             }
@@ -838,22 +1310,24 @@ fun AddTraineeDialog(viewModel: MainViewModel, onDismiss: () -> Unit, onSuccess:
                 onClick = {
                     val request = com.example.lgfitness.network.CreateTraineeRequest(
                         name = name,
+                        email = email,
                         dob = dob,
                         gender = gender,
                         height = height.toDoubleOrNull() ?: 0.0,
                         weight = weight.toDoubleOrNull() ?: 0.0,
                         goal = goal,
-                        expiryDays = expiryDays.toIntOrNull() ?: 30
+                        expiryDays = expiryDays.toIntOrNull() ?: 30,
+                        authorizationCode = authCode
                     )
                     viewModel.addTrainee(request, onSuccess)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                enabled = name.isNotBlank() && !viewModel.isLoading
+                enabled = name.isNotBlank() && email.isNotBlank() && authCode.isNotBlank() && !viewModel.isLoading
             ) {
                 if (viewModel.isLoading) {
                     CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp))
                 } else {
-                    Text("GENERATE CODE", color = Color.Black)
+                    Text("CREATE TRAINEE", color = Color.Black)
                 }
             }
         },
@@ -866,107 +1340,710 @@ fun AddTraineeDialog(viewModel: MainViewModel, onDismiss: () -> Unit, onSuccess:
 }
 
 @Composable
-fun TraineeDashboardScreen(viewModel: MainViewModel, onLogout: () -> Unit, onViewExercises: (com.example.lgfitness.network.WorkoutPlan) -> Unit) {
-    var showLogDialog by remember { mutableStateOf(false) }
+fun TraineeDashboardScreen(
+    viewModel: MainViewModel,
+    onOpenSettings: () -> Unit,
+    onViewExercises: (com.example.lgfitness.network.WorkoutPlan) -> Unit,
+    onOpenDynamicWorkout: () -> Unit = {},
+    onOpenNutrition: () -> Unit = {},
+    onOpenProgress: () -> Unit = {},
+    onOpenWaterHistory: () -> Unit = {},
+    onOpenAiCoach: () -> Unit = {}
+) {
+    val permissionLauncher = rememberLauncherForActivityResult(
+        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        viewModel.checkHealthPermissions()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.fetchTraineeDashboard()
+        viewModel.fetchAIRecommendation()
+        if (viewModel.authResponse?.trainingMode == "SELF_GUIDED") {
+            viewModel.fetchWorkoutDashboard()
+            viewModel.fetchNutritionDashboard()
+        }
+        viewModel.authResponse?._id?.let { 
+            viewModel.fetchTraineeProgress(it)
+            viewModel.performWeeklyAdjustment()
+        }
+    }
+
+    // Auto sync when permissions are available
+    LaunchedEffect(viewModel.hasHealthPermissions) {
+        if (viewModel.hasHealthPermissions) {
+            viewModel.syncHealthData()
+        }
     }
 
     val dashboard = viewModel.traineeDashboard
-    val userName = viewModel.authResponse?.name ?: "Athlete"
+    val trainee = dashboard?.trainee ?: viewModel.authResponse?.let {
+        com.example.lgfitness.network.Trainee(
+            _id = it._id,
+            name = it.name,
+            email = it.email,
+            dob = null,
+            gender = null,
+            height = null,
+            weight = null,
+            trainingMode = it.trainingMode,
+            fitnessGoal = null,
+            authorizationCode = null,
+            isActive = true
+        )
+    }
+
+    val userName = trainee?.name ?: "Athlete"
+    val fitnessGoal = trainee?.fitnessGoal ?: "NOT SET"
+    val trainingMode = trainee?.trainingMode ?: "PERSONAL_TRAINING"
+    val aiRec = viewModel.aiRecommendation
+    val progressLogs = viewModel.traineeProgressLogs
 
     Scaffold(containerColor = Color.Black) { padding ->
-        Column(modifier = Modifier.padding(padding).padding(24.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Good Morning,", color = Color.Gray)
-                    Text(userName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                IconButton(onClick = onLogout) {
-                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = NeonGreen)
-                }
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-            
-            val workoutList = dashboard?.workout
-            val calendar = java.util.Calendar.getInstance()
-            val dayOfWeek = calendar.getDisplayName(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.LONG, java.util.Locale.ENGLISH)
-            val workout = workoutList?.find { it.day.equals(dayOfWeek, ignoreCase = true) } 
-                ?: workoutList?.firstOrNull()
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.verticalGradient(listOf(NeonGreen.copy(0.2f), SurfaceGray)))
-                    .border(1.dp, NeonGreen.copy(0.3f), RoundedCornerShape(24.dp))
-                    .padding(24.dp)
-            ) {
-                Column {
-                    Text("TODAY'S PLAN", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(workout?.day ?: "Rest Day", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("${workout?.exercises?.size ?: 0} Exercises | ${workout?.notes ?: "Keep going!"}", color = Color.Gray)
-                    Spacer(modifier = Modifier.weight(1f))
-                    Button(
-                        onClick = { workout?.let { onViewExercises(it) } }, 
-                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                        enabled = workout != null
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            // HEADER SECTION
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Welcome Back,", color = Color.Gray, fontSize = 16.sp)
+                        Text(
+                            userName,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(SurfaceGray)
                     ) {
-                        Text("VIEW EXERCISES", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = NeonGreen
+                        )
                     }
                 }
             }
-            
-            Spacer(modifier = Modifier.height(24.dp))
-            val progress = dashboard?.progress
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Daily Progress", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { showLogDialog = true }) {
-                    Text("+ LOG", color = NeonGreen, fontWeight = FontWeight.Bold)
+
+            // FITNESS GOAL CARD
+            item {
+                PremiumCard(
+                    title = "Current Goal",
+                    content = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "🔥 ${fitnessGoal.uppercase().replace("_", " ")}",
+                                color = NeonGreen,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                )
+            }
+
+            // TRAINING MODE CARD
+            item {
+                PremiumCard(
+                    title = "Training Type",
+                    content = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                val modeText = if (trainingMode == "PERSONAL_TRAINING") "🏋️ Personal Training" else "🤖 Self Guided Training"
+                                Text(
+                                    modeText,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                color = NeonGreen.copy(alpha = 0.1f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.5f))
+                            ) {
+                                val statusText = if (trainingMode == "PERSONAL_TRAINING") "CONNECTED TO COACH" else "ACTIVE"
+                                Text(
+                                    statusText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = NeonGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+
+            // FITNESS SUMMARY CARD
+            item {
+                PremiumCard(
+                    title = "Fitness Summary",
+                    content = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SummaryRow("Goal", fitnessGoal.lowercase().replaceFirstChar { it.uppercase() })
+                            SummaryRow("Training", if (trainingMode == "PERSONAL_TRAINING") "Personal" else "Self Guided")
+                            SummaryRow("Current Weight", "${trainee?.weight ?: "--"} kg")
+                            SummaryRow("Target Weight", "User Defined")
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Progress: Coming Soon", color = Color.Gray, fontSize = 12.sp)
+                        }
+                    }
+                )
+            }
+
+            // WORKOUT SECTION
+            item {
+                if (trainingMode == "PERSONAL_TRAINING") {
+                    SectionCard(
+                        title = "🏋️ Workout Plan",
+                        description = "Your workout plan will be provided by your coach.",
+                        buttonText = "Coach Assigned",
+                        onButtonClick = { },
+                        isEnabled = false,
+                        emptyState = true
+                    )
+                } else {
+                    val workoutDash = viewModel.workoutDashboard
+                    val todayStats = workoutDash?.todayStats
+                    val coachMessage = workoutDash?.message
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = workoutDash?.isOnboarded == true) { onOpenDynamicWorkout() },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = SurfaceGray),
+                        border = BorderStroke(1.dp, Color.DarkGray)
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.AutoAwesome, null, tint = NeonGreen, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("AI WORKOUT CO-PILOT", color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White)
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (workoutDash?.isOnboarded != true) {
+                                Text(coachMessage ?: "Complete onboarding to generate your plan.", color = Color.Gray, fontSize = 13.sp)
+                            } else if (todayStats != null) {
+                                Text(todayStats.workoutType ?: "Rest Day", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                                if ((todayStats.exercisesCount ?: 0) > 0) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(todayStats.muscleGroup ?: "", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("${todayStats.exercisesCount} Exercises", color = Color.Gray, fontSize = 12.sp)
+                                    }
+                                    if ((todayStats.estimatedDuration ?: 0) > 0) {
+                                        Text("~${todayStats.estimatedDuration} min", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LinearProgressIndicator(
+                                        progress = { (todayStats.completionPercentage / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                        color = NeonGreen,
+                                        trackColor = Color.DarkGray
+                                    )
+                                    Text("Completed: ${todayStats.completionPercentage}%", color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                                } else {
+                                    Text("Recovery day — tap to view full week.", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                                }
+                            }
+
+                            viewModel.workoutAnalytics?.let { analytics ->
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    "Adherence ${analytics.workoutAdherence}% • ${analytics.totalWorkouts} workouts • ${analytics.totalVolume} kg volume",
+                                    color = Color.Gray, fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                item { DailyStat("Steps", progress?.steps?.toString() ?: "0", Icons.AutoMirrored.Filled.DirectionsRun) }
-                item { DailyStat("Water", "${progress?.waterIntake ?: 0.0}L", Icons.Default.WaterDrop) }
-                item { DailyStat("Calories", progress?.caloriesBurned?.toString() ?: "0", Icons.Default.Whatshot) }
-                item { DailyStat("Weight", "${progress?.weight ?: 0.0}kg", Icons.Default.MonitorWeight) }
+
+            // DIET & NUTRITION SECTION
+            item {
+                if (trainingMode == "PERSONAL_TRAINING") {
+                    SectionCard(
+                        title = "🥗 Diet Plan",
+                        description = "Your nutrition plan will be provided by your coach.",
+                        buttonText = "View Coach Plan",
+                        onButtonClick = { onOpenNutrition() },
+                        isEnabled = dashboard?.diet != null,
+                        emptyState = dashboard?.diet == null
+                    )
+                } else {
+                    val nutritionPlan = viewModel.nutritionDashboard?.plan
+                    val targetCalories = nutritionPlan?.dailyCalories ?: trainee?.dailyCalories ?: 2000
+                    val nutritionScore = viewModel.nutritionDashboard?.nutritionScore ?: 0
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenNutrition() },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = SurfaceGray),
+                        border = BorderStroke(1.dp, Color.DarkGray)
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.AutoAwesome, null, tint = NeonGreen, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("AI NUTRITION ENGINE", color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White)
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (nutritionPlan == null) {
+                                Text("Tap to generate your personalized AI meal plan.", color = Color.Gray, fontSize = 13.sp)
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            "${nutritionPlan.dietType ?: trainee?.dietType ?: "—"} • ${nutritionPlan.budgetType ?: trainee?.budgetType ?: "—"}",
+                                            color = NeonGreen,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text("$targetCalories kcal target", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Text("Score: $nutritionScore%", color = Color.Gray, fontSize = 12.sp)
+                                    }
+                                    CircularProgressIndicator(
+                                        progress = { (nutritionScore / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.size(32.dp),
+                                        color = NeonGreen,
+                                        strokeWidth = 3.dp,
+                                        trackColor = Color.DarkGray
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("Progress Photos", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PhotoUploadCard(Modifier.weight(1f), "Front", progress?.photos?.find { it.type == "front" }, viewModel)
-                PhotoUploadCard(Modifier.weight(1f), "Side", progress?.photos?.find { it.type == "side" }, viewModel)
-                PhotoUploadCard(Modifier.weight(1f), "Back", progress?.photos?.find { it.type == "back" }, viewModel)
+            // PROGRESS TRACKING SECTION
+            item {
+                SectionCard(
+                    title = "📈 Progress Tracking",
+                    description = "Last Update: ${dashboard?.progress?.date ?: "Never"}",
+                    content = {
+                        Column {
+                            Text("Current Weight: ${trainee?.weight ?: "--"} kg", color = Color.Gray)
+                            Text("Current Goal: $fitnessGoal", color = Color.Gray)
+                        }
+                    },
+                    buttonText = "Track Progress",
+                    onButtonClick = { onOpenProgress() }
+                )
             }
 
-            dashboard?.diet?.let { diet ->
-                Spacer(modifier = Modifier.height(24.dp))
-                Text("Nutrition Targets", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+            // STEPS & ACTIVITY SECTION
+            item {
+                val stepGoal = trainee?.dailySteps ?: 10000
+                
+                // Dynamic Calculation: ~0.04 calories per step
+                val currentSteps = dashboard?.progress?.steps ?: 0
+                val caloriesFromSteps = currentSteps * 0.04
+                val caloriesFromProgress = dashboard?.progress?.caloriesBurned ?: 0
+                val totalBurnt = (caloriesFromSteps + caloriesFromProgress).toInt()
+                
+                // Goal-based burnt target (Steps goal * 0.04 + active workout estimate)
+                val burntGoal = (stepGoal * 0.04 + 400).toInt()
+
+                PremiumCard(
+                    title = "🔥 Daily Activity",
+                    content = {
+                        Column {
+                            // Steps Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        "$currentSteps",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Text("Steps", color = Color.Gray, fontSize = 12.sp)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (currentSteps.toFloat() / stepGoal).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .width(150.dp)
+                                        .height(6.dp)
+                                        .clip(CircleShape),
+                                    color = NeonGreen,
+                                    trackColor = Color.DarkGray,
+                                )
+                            }
+                            
+                            Spacer(modifier = Modifier.height(16.dp))
+                            HorizontalDivider(color = Color.DarkGray, thickness = 0.5.dp)
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Calories Burnt Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        "$totalBurnt",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFF5722) // Orange-Red for calories
+                                    )
+                                    Text("kcal burnt", color = Color.Gray, fontSize = 12.sp)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (totalBurnt.toFloat() / burntGoal).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .width(150.dp)
+                                        .height(6.dp)
+                                        .clip(CircleShape),
+                                    color = Color(0xFFFF5722),
+                                    trackColor = Color.DarkGray,
+                                )
+                            }
+
+                            if (!viewModel.hasHealthPermissions) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                TextButton(
+                                    onClick = { permissionLauncher.launch(viewModel.getHealthPermissionsList()) },
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                ) {
+                                    Text("Connect Health App for Accuracy", color = NeonGreen, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
+            // WATER TRACKER
+            item {
+                WaterTrackerCard(
+                    viewModel = viewModel,
+                    water = viewModel.waterTracker ?: dashboard?.waterTracker,
+                    onOpenHistory = onOpenWaterHistory
+                )
+            }
+
+            // RUKD AI COACH
+            item {
+                PremiumCard(
+                    title = "🤖 RUKD AI Coach",
+                    containerColor = NeonGreen.copy(alpha = 0.05f),
+                    content = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "Get personalized fitness, nutrition, hydration, and recovery guidance powered by Gemini.",
+                                color = Color.Gray,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            )
+                            if (trainingMode == "SELF_GUIDED" && aiRec != null) {
+                                Text(aiRec.summary, color = Color.White, fontSize = 13.sp)
+                                aiRec.suggestions.take(1).forEach { suggestion ->
+                                    Text("• $suggestion", color = Color.Gray, fontSize = 13.sp)
+                                }
+                            }
+                            Button(
+                                onClick = onOpenAiCoach,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = NeonGreen,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Open AI Coach", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                )
+            }
+
+            // COACH INFO (Conditional)
+            if (trainingMode == "PERSONAL_TRAINING") {
+                item {
+                    PremiumCard(
+                        title = "Coach Information",
+                        content = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(NeonGreen.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Person, contentDescription = null, tint = NeonGreen)
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column {
+                                    Text("Coach Assigned", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("Status: Active", color = NeonGreen, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            // SETTINGS SHORTCUT
+            item {
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color.DarkGray)
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = null, tint = Color.Gray)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Account Settings", color = Color.Gray)
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(40.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun PremiumCard(
+    title: String,
+    containerColor: Color = SurfaceGray,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f))
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = title.uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.Gray,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+fun SectionCard(
+    title: String,
+    description: String,
+    buttonText: String,
+    onButtonClick: () -> Unit,
+    isEnabled: Boolean = true,
+    emptyState: Boolean = false,
+    content: @Composable (() -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceGray),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f))
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            
+            if (emptyState) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        description,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = onButtonClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isEnabled) NeonGreen else Color.DarkGray
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            if (isEnabled) buttonText else "Coming Soon",
+                            color = if (isEnabled) Color.Black else Color.Gray,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                Text(description, color = Color.Gray, fontSize = 14.sp)
+                content?.invoke()
                 Spacer(modifier = Modifier.height(16.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MacroItem(Modifier.weight(1f), "Protein", "${diet.macros.protein}g", Color(0xFF4CAF50))
-                    MacroItem(Modifier.weight(1f), "Carbs", "${diet.macros.carbs}g", Color(0xFFFFC107))
-                    MacroItem(Modifier.weight(1f), "Fat", "${diet.macros.fat}g", Color(0xFFF44336))
+                Button(
+                    onClick = onButtonClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(buttonText, color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
+}
 
-    if (showLogDialog) {
-        LogProgressDialog(
-            viewModel = viewModel,
-            currentProgress = dashboard?.progress,
-            onDismiss = { showLogDialog = false }
-        )
+@Composable
+fun MacroMiniItem(modifier: Modifier, label: String, value: String, color: Color) {
+    Surface(
+        modifier = modifier,
+        color = color.copy(alpha = 0.1f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.2f))
+    ) {
+        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
+
+@Composable
+fun MealCard(meal: com.example.lgfitness.network.Meal, onStatusChange: (String) -> Unit) {
+    Surface(
+        color = SurfaceGray.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(meal.type, color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(meal.foodName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(meal.quantity, color = Color.Gray, fontSize = 12.sp)
+                }
+                
+                // Status Selector
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val statusColor = when(meal.status) {
+                        "Completed" -> Color(0xFF4CAF50)
+                        "Skipped" -> Color(0xFFF44336)
+                        else -> Color.Gray
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        meal.status,
+                        color = statusColor,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable {
+                            val nextStatus = when(meal.status) {
+                                "Pending" -> "Completed"
+                                "Completed" -> "Skipped"
+                                else -> "Pending"
+                            }
+                            onStatusChange(nextStatus)
+                        }
+                    )
+                }
+            }
+            
+            Spacer(modifier = Modifier.height(12.dp))
+            
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                MealMacroMini(label = "Cal", value = "${meal.calories}")
+                MealMacroMini(label = "Prot", value = "${meal.protein}g")
+                MealMacroMini(label = "Carb", value = "${meal.carbs}g")
+                MealMacroMini(label = "Fat", value = "${meal.fats}g")
+            }
+        }
+    }
+}
+
+@Composable
+fun MealMacroMini(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = Color.Gray, fontSize = 10.sp)
+        Text(value, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun SummaryRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = Color.Gray)
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold)
+    }
+}
+
 
 @Composable
 fun LogProgressDialog(viewModel: MainViewModel, currentProgress: com.example.lgfitness.network.ProgressLog?, onDismiss: () -> Unit) {
@@ -1652,6 +2729,361 @@ fun DailyStat(title: String, value: String, icon: ImageVector) {
 }
 
 @Composable
+fun ProgressTrackingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
+    val dashboard = viewModel.traineeDashboard
+    var weight by remember { mutableStateOf(dashboard?.progress?.weight?.toString() ?: dashboard?.trainee?.weight?.toString() ?: "") }
+    var steps by remember { mutableStateOf(dashboard?.progress?.steps?.toString() ?: "") }
+    
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Scaffold(
+        containerColor = Color.Black,
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Track Progress", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            PremiumCard(
+                title = "Current Weight",
+                content = {
+                    Column {
+                        OutlinedTextField(
+                            value = weight,
+                            onValueChange = { weight = it },
+                            label = { Text("Update Weight (kg)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = NeonGreen
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                viewModel.logProgress(
+                                    com.example.lgfitness.network.ProgressLog(
+                                        steps = dashboard?.progress?.steps ?: 0,
+                                        waterIntake = dashboard?.progress?.waterIntake ?: 0.0,
+                                        caloriesBurned = dashboard?.progress?.caloriesBurned ?: 0,
+                                        weight = weight.toDoubleOrNull() ?: 0.0
+                                    )
+                                ) {
+                                    // Refresh weight after log
+                                    viewModel.fetchTraineeDashboard()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("UPDATE WEIGHT", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            )
+
+            PremiumCard(
+                title = "Body Condition Photos",
+                content = {
+                    Column {
+                        Text("Upload photos to track your physical transformation.", color = Color.Gray, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PhotoUploadCard(Modifier.weight(1f), "Front", dashboard?.progress?.photos?.find { it.type == "front" }, viewModel)
+                            PhotoUploadCard(Modifier.weight(1f), "Side", dashboard?.progress?.photos?.find { it.type == "side" }, viewModel)
+                            PhotoUploadCard(Modifier.weight(1f), "Back", dashboard?.progress?.photos?.find { it.type == "back" }, viewModel)
+                        }
+                    }
+                }
+            )
+
+            PremiumCard(
+                title = "Daily Activity",
+                content = {
+                    OutlinedTextField(
+                        value = steps,
+                        onValueChange = { steps = it },
+                        label = { Text("Log Steps") },
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = NeonGreen
+                        )
+                    )
+                }
+            )
+
+            Button(
+                onClick = {
+                    viewModel.logProgress(
+                        com.example.lgfitness.network.ProgressLog(
+                            steps = steps.toIntOrNull() ?: dashboard?.progress?.steps ?: 0,
+                            waterIntake = dashboard?.progress?.waterIntake ?: 0.0,
+                            caloriesBurned = dashboard?.progress?.caloriesBurned ?: 0,
+                            weight = weight.toDoubleOrNull() ?: dashboard?.progress?.weight ?: 0.0
+                        )
+                    ) {
+                        onBack()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("SAVE ALL PROGRESS", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun NutritionDashboardScreen(viewModel: MainViewModel, onBack: () -> Unit) {
+    val dashboard = viewModel.traineeDashboard
+    val trainee = dashboard?.trainee ?: viewModel.authResponse?.let {
+        com.example.lgfitness.network.Trainee(
+            _id = it._id,
+            name = it.name,
+            email = it.email,
+            dob = null,
+            gender = null,
+            height = null,
+            weight = null,
+            trainingMode = it.trainingMode,
+            fitnessGoal = null,
+            authorizationCode = null,
+            isActive = true
+        )
+    }
+
+    val trainingMode = trainee?.trainingMode ?: "PERSONAL_TRAINING"
+    val diet = dashboard?.diet
+    val consumedCalories = dashboard?.stats?.consumedCalories ?: 0
+    val targetCalories = trainee?.dailyCalories ?: 2000
+
+    val days = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    val calendar = java.util.Calendar.getInstance()
+    val todayIndex = when(calendar.get(java.util.Calendar.DAY_OF_WEEK)) {
+        java.util.Calendar.MONDAY -> 0; java.util.Calendar.TUESDAY -> 1; java.util.Calendar.WEDNESDAY -> 2
+        java.util.Calendar.THURSDAY -> 3; java.util.Calendar.FRIDAY -> 4; java.util.Calendar.SATURDAY -> 5
+        java.util.Calendar.SUNDAY -> 6; else -> 0
+    }
+    var selectedDayIndex by remember { mutableIntStateOf(todayIndex) }
+
+    LaunchedEffect(selectedDayIndex) {
+        viewModel.fetchDietByDay(days[selectedDayIndex])
+    }
+
+    Scaffold(
+        containerColor = Color.Black,
+        topBar = {
+            Column(modifier = Modifier.statusBarsPadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Nutrition Engine", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(if (trainingMode == "PERSONAL_TRAINING") "Coach Assigned Plan" else "AI Generated Plan", color = Color.Gray, fontSize = 14.sp)
+                    }
+                }
+                
+                SecondaryScrollableTabRow(
+                    selectedTabIndex = selectedDayIndex,
+                    containerColor = Color.Transparent,
+                    contentColor = NeonGreen,
+                    edgePadding = 16.dp,
+                    divider = {}
+                ) {
+                    days.forEachIndexed { index, day ->
+                        Tab(
+                            selected = selectedDayIndex == index,
+                            onClick = { selectedDayIndex = index },
+                            text = { 
+                                Text(
+                                    text = day.take(3).uppercase(),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selectedDayIndex == index) FontWeight.Bold else FontWeight.Normal
+                                ) 
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        if (trainingMode == "PERSONAL_TRAINING" && diet == null) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text("Your nutrition plan will be provided by your coach.", color = Color.Gray, textAlign = TextAlign.Center)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                item {
+                    PremiumCard(
+                        title = "Daily Summary",
+                        content = {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("${trainee?.dietType ?: "Non-Veg"} • ${trainee?.budgetType ?: "Medium"}", color = NeonGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Target: $targetCalories kcal", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            progress = { (consumedCalories.toFloat() / targetCalories).coerceIn(0f, 1f) },
+                                            modifier = Modifier.size(60.dp),
+                                            color = NeonGreen,
+                                            strokeWidth = 6.dp,
+                                            trackColor = Color.DarkGray
+                                        )
+                                        Text("${((consumedCalories.toFloat() / targetCalories) * 100).toInt()}%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val stats = dashboard?.stats
+                                    MacroMiniItem(Modifier.weight(1f), "Prot", "${stats?.consumedProtein ?: 0}/${trainee?.dailyProtein ?: 0}g", Color(0xFF4CAF50))
+                                    MacroMiniItem(Modifier.weight(1f), "Carb", "${stats?.consumedCarbs ?: 0}/${trainee?.dailyCarbs ?: 0}g", Color(0xFFFFC107))
+                                    MacroMiniItem(Modifier.weight(1f), "Fat", "${stats?.consumedFats ?: 0}/${trainee?.dailyFats ?: 0}g", Color(0xFFE91E63))
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                val nutritionScore = if (targetCalories > 0) {
+                                    ((1 - Math.abs(consumedCalories - targetCalories).toFloat() / targetCalories) * 100).coerceIn(0f, 100f).toInt()
+                                } else 0
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Daily Nutrition Score", color = Color.White, fontSize = 14.sp)
+                                    Text("$nutritionScore%", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { nutritionScore / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                                    color = NeonGreen,
+                                    trackColor = Color.DarkGray
+                                )
+                            }
+                        }
+                    )
+                }
+
+                if (trainingMode == "SELF_GUIDED") {
+                    item {
+                        if (diet?.mealPlan.isNullOrEmpty()) {
+                            Button(
+                                onClick = { viewModel.generateAIMealPlan() },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Text("Generate My AI Meal Plan", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Text("PERSONALIZED MEAL PLAN", style = MaterialTheme.typography.labelMedium, color = Color.Gray, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                diet?.mealPlan?.let { meals ->
+                    items(meals) { meal ->
+                        MealCard(meal) { status ->
+                            viewModel.logMealStatus(meal.type, status)
+                        }
+                    }
+                }
+
+                item {
+                    PremiumCard(
+                        title = "💊 Supplement Stack",
+                        containerColor = SurfaceGray,
+                        content = {
+                            val supplements = diet?.supplements
+                            if (supplements.isNullOrEmpty()) {
+                                Text("No supplements recommended yet.", color = Color.Gray, fontSize = 13.sp)
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    supplements.forEach { supp ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(supp.name, color = Color.White, fontWeight = FontWeight.Bold)
+                                                Text(supp.timing, color = Color.Gray, fontSize = 12.sp)
+                                            }
+                                            Surface(
+                                                color = NeonGreen.copy(alpha = 0.1f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    supp.dosage,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    color = NeonGreen,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ExerciseListScreen(workoutPlan: com.example.lgfitness.network.WorkoutPlan, onBack: () -> Unit) {
     Scaffold(
         containerColor = Color.Black,
@@ -1795,6 +3227,518 @@ fun ExerciseMetric(modifier: Modifier, label: String, value: String, icon: Image
 }
 
 @Composable
+fun OnboardingScreen(viewModel: MainViewModel, onComplete: () -> Unit) {
+    var step by remember { mutableIntStateOf(1) }
+    var trainingMode by remember { mutableStateOf("SELF_GUIDED") }
+    var fitnessGoal by remember { mutableStateOf("Fat Loss") }
+    var gender by remember { mutableStateOf("Male") }
+    var age by remember { mutableStateOf("") }
+    var height by remember { mutableStateOf("") }
+    var weight by remember { mutableStateOf("") }
+    var activityLevel by remember { mutableStateOf("Sedentary") }
+    var dietType by remember { mutableStateOf("Non Vegetarian") }
+    var budgetType by remember { mutableStateOf("Medium Budget") }
+    var experienceLevel by remember { mutableStateOf("Beginner") }
+    var trainingDays by remember { mutableIntStateOf(3) }
+    var equipmentType by remember { mutableStateOf("Gym Access") }
+    var injuries by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        val totalSteps = if (trainingMode == "PERSONAL_TRAINING") 1 else 6
+        
+        Spacer(modifier = Modifier.height(48.dp))
+        LinearProgressIndicator(
+            progress = { step.toFloat() / totalSteps },
+            modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+            color = NeonGreen,
+            trackColor = SurfaceGray
+        )
+        Spacer(modifier = Modifier.height(32.dp))
+
+        when (step) {
+            1 -> {
+                OnboardingHeader("CHOOSE YOUR PATH", "Do you currently have Personal Training?")
+                Spacer(modifier = Modifier.height(32.dp))
+                SelectableCard("YES", "I have a Personal Trainer (RUKD Coach)", trainingMode == "PERSONAL_TRAINING") { trainingMode = "PERSONAL_TRAINING" }
+                Spacer(modifier = Modifier.height(16.dp))
+                SelectableCard("NO", "I want to train Self-Guided (AI)", trainingMode == "SELF_GUIDED") { trainingMode = "SELF_GUIDED" }
+            }
+            2 -> {
+                OnboardingHeader("FITNESS GOAL", "What is your fitness goal?")
+                Spacer(modifier = Modifier.height(24.dp))
+                val goals = listOf("Bulking", "Cutting", "Fat Loss", "Body Recomposition")
+                goals.forEach { goal ->
+                    SelectableCard(goal, "", fitnessGoal == goal) { fitnessGoal = goal }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+                if (trainingMode == "SELF_GUIDED") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OnboardingHeader("EXPERIENCE", "How long have you been training?")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    listOf("Beginner", "Intermediate", "Advanced").forEach { level ->
+                        SelectableCard(level, "", experienceLevel == level) { experienceLevel = level }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OnboardingHeader("TRAINING DAYS", "Days per week")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(3, 4, 5, 6).forEach { days ->
+                            SelectableCard("$days Days", "", trainingDays == days, Modifier.weight(1f)) { trainingDays = days }
+                        }
+                    }
+                }
+            }
+            3 -> {
+                OnboardingHeader("BIO DATA", "Let's calculate your requirements")
+                Spacer(modifier = Modifier.height(32.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SelectableCard("Male", "", gender == "Male", Modifier.weight(1f)) { gender = "Male" }
+                    SelectableCard("Female", "", gender == "Female", Modifier.weight(1f)) { gender = "Female" }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                OutlinedTextField(value = age, onValueChange = { age = it }, label = { Text("Age") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Spacer(modifier = Modifier.height(16.dp))
+                OutlinedTextField(value = height, onValueChange = { height = it }, label = { Text("Height (cm)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Spacer(modifier = Modifier.height(16.dp))
+                OutlinedTextField(value = weight, onValueChange = { weight = it }, label = { Text("Weight (kg)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            4 -> {
+                OnboardingHeader("ACTIVITY LEVEL", "Select Activity Level")
+                Spacer(modifier = Modifier.height(32.dp))
+                val levels = mapOf(
+                    "Sedentary" to "Little or no exercise",
+                    "Lightly Active" to "1-3 days/week",
+                    "Moderately Active" to "3-5 days/week",
+                    "Very Active" to "6-7 days/week",
+                    "Athlete" to "Physical job/Athletic training"
+                )
+                levels.forEach { (level, desc) ->
+                    SelectableCard(level, desc, activityLevel == level) { activityLevel = level }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+            5 -> {
+                OnboardingHeader("DIET PREFERENCE", "What do you prefer eating?")
+                Spacer(modifier = Modifier.height(32.dp))
+                val diets = listOf("Vegetarian", "Non Vegetarian", "Eggitarian", "Vegan")
+                diets.forEach { type ->
+                    SelectableCard(type, "", dietType == type) { dietType = type }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+            6 -> {
+                OnboardingHeader("BUDGET & EQUIPMENT", "Final setup for your AI coach")
+                Spacer(modifier = Modifier.height(24.dp))
+                Text("Monthly Diet Budget", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+                listOf("Low Budget", "Medium Budget", "Premium").forEach { budget ->
+                    SelectableCard(budget, "", budgetType == budget) { budgetType = budget }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Equipment Available", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+                listOf("Gym Access", "Home Dumbbells", "Resistance Bands", "Bodyweight Only").forEach { equip ->
+                    SelectableCard(equip, "", equipmentType == equip) { equipmentType = equip }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = injuries,
+                    onValueChange = { injuries = it },
+                    label = { Text("Injuries / Limitations (optional)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+        
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            if (step > 1) {
+                TextButton(onClick = { step-- }) {
+                    Text("BACK", color = Color.Gray)
+                }
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
+            }
+
+            Button(
+                onClick = {
+                    val isLastStep = (step == 1 && trainingMode == "PERSONAL_TRAINING") || step == 6
+                    if (isLastStep) {
+                        val mappedGoal = if (trainingMode == "SELF_GUIDED") {
+                            when (fitnessGoal) {
+                                "Bulking" -> "BULKING"
+                                "Cutting" -> "CUTTING"
+                                "Fat Loss" -> "FAT_LOSS"
+                                "Body Recomposition" -> "BODY_RECOMPOSITION"
+                                else -> "FAT_LOSS"
+                            }
+                        } else null
+
+                        viewModel.updateProfile(
+                            com.example.lgfitness.network.UpdateProfileRequest(
+                                trainingMode = trainingMode,
+                                fitnessGoal = mappedGoal,
+                                gender = if (trainingMode == "SELF_GUIDED") gender else null,
+                                age = if (trainingMode == "SELF_GUIDED") age.toIntOrNull() ?: 25 else null,
+                                height = if (trainingMode == "SELF_GUIDED") height.toDoubleOrNull() ?: 170.0 else null,
+                                weight = if (trainingMode == "SELF_GUIDED") weight.toDoubleOrNull() ?: 70.0 else null,
+                                activityLevel = if (trainingMode == "SELF_GUIDED") activityLevel else null,
+                                dietType = if (trainingMode == "SELF_GUIDED") dietType else null,
+                                budgetType = if (trainingMode == "SELF_GUIDED") budgetType else null,
+                                experienceLevel = if (trainingMode == "SELF_GUIDED") experienceLevel else null,
+                                trainingDays = if (trainingMode == "SELF_GUIDED") trainingDays else null,
+                                equipmentType = if (trainingMode == "SELF_GUIDED") equipmentType else null,
+                                injuries = if (trainingMode == "SELF_GUIDED") injuries else null
+                            )
+                        ) {
+                            onComplete()
+                        }
+                    } else {
+                        step++
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                enabled = !viewModel.isLoading,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.width(140.dp).height(50.dp)
+            ) {
+                if (viewModel.isLoading) {
+                    CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp))
+                } else {
+                    val isLastStep = (step == 1 && trainingMode == "PERSONAL_TRAINING") || step == 6
+                    Text(if (isLastStep) "FINISH" else "NEXT", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OnboardingHeader(title: String, subtitle: String) {
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color.White)
+        Text(subtitle, color = Color.Gray, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun SelectableCard(title: String, subtitle: String, isSelected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) NeonGreen else Color.DarkGray,
+                shape = RoundedCornerShape(16.dp)
+            ),
+        colors = CardDefaults.cardColors(containerColor = if (isSelected) NeonGreen.copy(0.1f) else SurfaceGray),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(title, color = if (isSelected) NeonGreen else Color.White, fontWeight = FontWeight.Bold)
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, color = Color.Gray, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun SelfGuidedDashboardScreen(viewModel: MainViewModel, onLogout: () -> Unit) {
+    var showLogDialog by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        viewModel.checkHealthPermissions()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.fetchTraineeDashboard()
+        viewModel.fetchAIRecommendation()
+        viewModel.authResponse?._id?.let { viewModel.fetchTraineeProgress(it) }
+    }
+
+    // Auto sync when permissions are available
+    LaunchedEffect(viewModel.hasHealthPermissions) {
+        if (viewModel.hasHealthPermissions) {
+            viewModel.syncHealthData()
+        }
+    }
+
+    val dashboard = viewModel.traineeDashboard
+    val aiRec = viewModel.aiRecommendation
+    val progressLogs = viewModel.traineeProgressLogs
+    val userName = viewModel.authResponse?.name ?: "Athlete"
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Scaffold(containerColor = Color.Black) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Welcome back,", color = Color.Gray)
+                    Text(userName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                Row {
+                    if (viewModel.healthConnectStatus == HealthConnectClient.SDK_UNAVAILABLE) {
+                        IconButton(onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                data = Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata")
+                                setPackage("com.android.vending")
+                            }
+                            context.startActivity(intent)
+                        }) {
+                            Icon(Icons.Default.Download, contentDescription = "Install Health Connect", tint = Color.Gray)
+                        }
+                    } else if (!viewModel.hasHealthPermissions && viewModel.healthConnectStatus == HealthConnectClient.SDK_AVAILABLE) {
+                        IconButton(onClick = { permissionLauncher.launch(viewModel.getHealthPermissionsList()) }) {
+                            Icon(Icons.Default.HealthAndSafety, contentDescription = "Connect Health", tint = Color.Red)
+                        }
+                    } else if (viewModel.hasHealthPermissions) {
+                        IconButton(onClick = { viewModel.syncHealthData(showLoading = true) }) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = "Sync Health",
+                                tint = NeonGreen,
+                                modifier = Modifier.padding(4.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onLogout) {
+                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = NeonGreen)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Today's Step Card (Circular Progress)
+            val currentSteps = dashboard?.progress?.steps ?: 0
+            val stepGoal = dashboard?.trainee?.dailySteps ?: 10000
+            
+            StepProgressCard(currentSteps, stepGoal)
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // AI Recommendation Card
+            if (aiRec != null) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, NeonGreen.copy(0.5f), RoundedCornerShape(24.dp)),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceGray.copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = NeonGreen)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("AI INSIGHT", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(aiRec.summary, color = Color.White, fontWeight = FontWeight.Medium)
+                        
+                        if (aiRec.suggestions.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            aiRec.suggestions.forEach { suggestion ->
+                                Row(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    Text("•", color = NeonGreen, modifier = Modifier.padding(end = 8.dp))
+                                    Text(suggestion, color = Color.Gray, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+
+            // Weekly Progress Chart
+            if (progressLogs.isNotEmpty()) {
+                Text("Weekly Activity", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(16.dp))
+                WeeklyActivityChart(progressLogs.takeLast(7))
+                Spacer(modifier = Modifier.height(32.dp))
+            }
+
+            // Progress Summary
+            Text("Today's Progress", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val progress = dashboard?.progress
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    DailyStatCard("Steps", progress?.steps?.toString() ?: "0", "Goal: 10k", Icons.AutoMirrored.Filled.DirectionsRun)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    DailyStatCard("Water", "${progress?.waterIntake ?: 0.0}L", "Goal: 3L", Icons.Default.WaterDrop)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    DailyStatCard("Calories", progress?.caloriesBurned?.toString() ?: "0", "Kcal", Icons.Default.Whatshot)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    DailyStatCard("Weight", "${progress?.weight ?: 0.0}kg", "Target: -2kg", Icons.Default.MonitorWeight)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            Button(
+                onClick = { showLogDialog = true },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("LOG DAILY STATS", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    if (showLogDialog) {
+        LogProgressDialog(
+            viewModel = viewModel,
+            currentProgress = dashboard?.progress,
+            onDismiss = { showLogDialog = false }
+        )
+    }
+}
+
+@Composable
+fun StepProgressCard(currentSteps: Int, stepGoal: Int) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(260.dp),
+        shape = RoundedCornerShape(32.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceGray)
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val progress = (currentSteps.toFloat() / stepGoal).coerceIn(0f, 1f)
+            val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = progress,
+                animationSpec = tween(1000),
+                label = "StepProgress"
+            )
+
+            Canvas(modifier = Modifier.size(200.dp)) {
+                drawArc(
+                    color = Color.DarkGray,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = 20.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(listOf(NeonGreen.copy(0.4f), NeonGreen)),
+                    startAngle = -90f,
+                    sweepAngle = animatedProgress * 360f,
+                    useCenter = false,
+                    style = Stroke(width = 20.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.DirectionsWalk, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(32.dp))
+                Text(
+                    text = String.format("%,d", currentSteps),
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White
+                )
+                Text(
+                    text = "Goal: ${String.format("%,d", stepGoal)}",
+                    color = Color.Gray,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WeeklyActivityChart(logs: List<com.example.lgfitness.network.ProgressLog>) {
+    val maxSteps = logs.maxOfOrNull { it.steps }?.coerceAtLeast(1) ?: 1
+    
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(200.dp),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceGray)
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                logs.forEach { log ->
+                    val barHeightFraction = (log.steps.toFloat() / maxSteps).coerceIn(0.05f, 1f)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.6f)
+                                .fillMaxHeight(barHeightFraction * 0.8f)
+                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                .background(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(NeonGreen, NeonGreen.copy(alpha = 0.3f))
+                                    )
+                                )
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = log.date?.split("-")?.lastOrNull()?.take(2) ?: "Day",
+                            color = Color.Gray,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DailyStatCard(title: String, value: String, subtitle: String, icon: ImageVector) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceGray)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Icon(icon, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = Color.Gray, fontSize = 12.sp)
+            Text(subtitle, color = NeonGreen.copy(0.7f), fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
 fun TraineeRow(trainee: com.example.lgfitness.network.Trainee, onActivate: (String) -> Unit, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable { onClick() },
@@ -1808,7 +3752,7 @@ fun TraineeRow(trainee: com.example.lgfitness.network.Trainee, onActivate: (Stri
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(trainee.name, color = Color.White, fontWeight = FontWeight.Bold)
-                Text("${trainee.goal ?: "General"} • ${trainee.weight ?: 0}kg", color = Color.Gray, fontSize = 12.sp)
+                Text("${trainee.fitnessGoal ?: "General"} • ${trainee.weight ?: 0}kg", color = Color.Gray, fontSize = 12.sp)
                 if (trainee.status == "Pending") {
                     Text("PENDING APPROVAL", color = Color.Yellow, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }

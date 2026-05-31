@@ -11,6 +11,9 @@ import TrainerDashboard from '../screens/TrainerDashboard';
 import TraineeDashboard from '../screens/TraineeDashboard';
 import TrainerVerificationScreen from '../screens/TrainerVerificationScreen';
 import CreateTraineeScreen from '../screens/CreateTraineeScreen';
+import OnboardingScreen from '../screens/OnboardingScreen';
+import WorkoutScreen from '../screens/WorkoutScreen';
+import ExerciseScreen from '../screens/ExerciseScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -40,7 +43,17 @@ const AppNavigator = () => {
                 )}
               </>
             ) : (
-              <Stack.Screen name="TraineeDashboard" component={TraineeDashboard} />
+              <>
+                {user?.trainingMode === 'SELF_GUIDED' && !user?.onboardingCompleted ? (
+                  <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+                ) : (
+                  <>
+                    <Stack.Screen name="TraineeDashboard" component={TraineeDashboard} />
+                    <Stack.Screen name="WorkoutScreen" component={WorkoutScreen} />
+                    <Stack.Screen name="ExerciseScreen" component={ExerciseScreen} />
+                  </>
+                )}
+              </>
             )}
           </>
         )}
