@@ -8,7 +8,7 @@ plugins {
     id("com.google.gms.google-services")
 }
 
-val geminiApiKey =
+val grokApiKey =
     project.rootProject.file("local.properties")
         .inputStream()
         .use {
@@ -16,7 +16,7 @@ val geminiApiKey =
                 load(it)
             }
         }
-        .getProperty("GEMINI_API_KEY") ?: ""
+        .getProperty("GROK_API_KEY") ?: ""
 
 kotlin {
     jvmToolchain(17)
@@ -49,8 +49,8 @@ android {
 
         buildConfigField(
             "String",
-            "GEMINI_API_KEY",
-            "\"$geminiApiKey\""
+            "GROK_API_KEY",
+            "\"$grokApiKey\""
         )
     }
 
@@ -84,6 +84,7 @@ android {
 dependencies {
 
     implementation(libs.androidx.core.ktx)
+    implementation("androidx.core:core-splashscreen:1.0.1")
 
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
@@ -142,9 +143,6 @@ dependencies {
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)
-
-    // Google Generative AI SDK (Gemini 2.0 Flash)
-    implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
 
     testImplementation(libs.junit)
 

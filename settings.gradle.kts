@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LG fitness"
+rootProject.name = "Anup Fitness"
 include(":app")
  

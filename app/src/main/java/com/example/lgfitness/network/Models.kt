@@ -8,7 +8,8 @@ data class AuthResponse(
     val token: String,
     val status: String? = null,
     val trainingMode: String? = null,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val fitnessGoal: String? = null
 )
 
 /** Current user profile from GET /api/auth/me (no token in body). */
@@ -19,7 +20,8 @@ data class MeResponse(
     val role: String,
     val status: String? = null,
     val trainingMode: String? = null,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val fitnessGoal: String? = null
 )
 
 data class TraineeLoginRequest(
@@ -42,6 +44,16 @@ data class RegisterTraineeRequest(
 
 data class ActivateTraineeRequest(
     val password: String
+)
+
+data class ResetPasswordRequest(
+    val traineeId: String,
+    val newPassword: String
+)
+
+data class SimpleResponse(
+    val success: Boolean = true,
+    val message: String = ""
 )
 
 data class TrainerLoginRequest(
@@ -122,6 +134,7 @@ data class Trainee(
     val dailySteps: Int? = 10000,
     val authorizationCode: String?,
     val status: String? = "Pending",
+    val hasSeenProgressiveOverloadPopup: Boolean = false,
     val isActive: Boolean,
     val isOnboarded: Boolean = false,
     val experienceLevel: String? = null,
@@ -188,7 +201,8 @@ data class UpdateTraineeSettingsRequest(
     val dailyCalories: Int? = null,
     val dailyProtein: Int? = null,
     val dailyWater: Int? = null,
-    val dailySteps: Int? = null
+    val dailySteps: Int? = null,
+    val hasSeenProgressiveOverloadPopup: Boolean? = null
 )
 
 data class UpdateTrainerProfileRequest(
@@ -222,7 +236,8 @@ data class UpdateProfileRequest(
     val dailyCarbs: Int? = null,
     val dailyFats: Int? = null,
     val dailyWater: Int? = null,
-    val dailySteps: Int? = null
+    val dailySteps: Int? = null,
+    val hasSeenProgressiveOverloadPopup: Boolean? = null
 )
 
 data class CalorieLogRequest(
@@ -353,13 +368,16 @@ data class Macros(
 )
 
 data class DietPlan(
+    val day: String = "Monday",
     val bmr: Int,
     val tdee: Int,
     val targetCalories: Int,
     val macros: Macros,
     val supplements: List<Supplement>? = emptyList(),
     val mealPlan: List<Meal>? = emptyList(),
-    val waterTarget: Int? = 3000
+    val waterTarget: Int? = 3000,
+    val notes: String? = null,
+    val createdAt: String? = null
 )
 
 data class Meal(
@@ -392,6 +410,20 @@ data class ProgressLog(
     val weight: Double,
     val date: String? = null,
     val photos: List<ProgressPhoto>? = emptyList()
+)
+
+data class Recipe(
+    val _id: String,
+    val name: String,
+    val type: String,
+    val calories: Int,
+    val protein: Int,
+    val carbs: Int,
+    val fats: Int,
+    val ingredients: List<String>,
+    val steps: List<String>,
+    val prepTime: String,
+    val imageUrl: String? = null
 )
 
 data class TraineeDashboardResponse(
@@ -478,13 +510,21 @@ data class DynamicNutritionPlan(
     val lastUpdated: String? = null
 )
 
+data class NutritionDailyIntake(
+    val consumedCalories: Int = 0,
+    val consumedProtein: Int = 0,
+    val consumedCarbs: Int = 0,
+    val consumedFats: Int = 0
+)
+
 data class NutritionDashboardResponse(
     val trainingMode: String? = null,
     val isOnboarded: Boolean? = true,
     val message: String? = null,
     val plan: DynamicNutritionPlan? = null,
     val nutritionScore: Int? = 0,
-    val adjustmentLogged: Boolean? = false
+    val adjustmentLogged: Boolean? = false,
+    val dailyIntake: NutritionDailyIntake? = null
 )
 
 data class UpdateMealStatusRequest(
@@ -495,7 +535,8 @@ data class UpdateMealStatusRequest(
 data class NutritionMealStatusResponse(
     val message: String? = null,
     val plan: DynamicNutritionPlan? = null,
-    val nutritionScore: Int? = 0
+    val nutritionScore: Int? = 0,
+    val dailyIntake: NutritionDailyIntake? = null
 )
 
 data class NutritionWeeklyAdjustResponse(

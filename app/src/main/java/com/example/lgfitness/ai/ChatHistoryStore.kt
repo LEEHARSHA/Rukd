@@ -25,7 +25,7 @@ class ChatHistoryStore(private val context: Context) {
             (gson.fromJson<List<ChatMessage>>(json, type) ?: emptyList())
                 .map { msg ->
                     if (msg.isError && msg.text.length > 240) {
-                        msg.copy(text = GeminiErrorMapper.toUserMessage(Exception(msg.text)))
+                        msg.copy(text = GrokErrorMapper.toUserMessage(Exception(msg.text)))
                     } else {
                         msg
                     }

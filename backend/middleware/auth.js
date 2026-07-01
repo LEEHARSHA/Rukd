@@ -33,11 +33,22 @@ exports.protect = async (req, res, next) => {
   }
 };
 
+/** Resolve role for legacy records that may not have role set in MongoDB. */
+const resolveUserRole = (user) => {
+  if (user.role) return user.role.toLowerCase();
+  if (user.gymName !== undefined || user.experience !== undefined) return 'trainer';
+  if (user.isOnboarded !== undefined || user.trainingMode !== undefined) return 'trainee';
+  return 'trainee';
+};
+
 exports.authorize = (...roles) => {
   return (req, res, next) => {
-    if (!roles.includes(req.user.role)) {
+    const userRole = resolveUserRole(req.user);
+    const allowed = roles.map((r) => r.toLowerCase());
+    if (!allowed.includes(userRole)) {
+      console.log(`[AUTH] authorize denied: userRole=${userRole} required=${allowed.join(',')}`);
       return res.status(403).json({
-        message: `User role ${req.user.role} is not authorized to access this route`
+        message: `User role ${userRole} is not authorized to access this route`
       });
     }
     next();

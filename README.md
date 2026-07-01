@@ -1,4 +1,4 @@
-# RUKD Fitness Coach (LG Fitness)
+# Anup Fitness Coach
 
 Production-ready cross-platform fitness application for Trainers and Trainees.
 
@@ -10,7 +10,7 @@ Production-ready cross-platform fitness application for Trainers and Trainees.
 ## Features
 - **Strict Role-Based Access**: Entirely different UI for Trainers and Trainees.
 - **Verification Flow**: Trainers must be verified before onboarding trainees.
-- **Auth Code System**: Trainees login via unique RUKD-XXXX-XXXX codes.
+- **Auth Code System**: Trainees login via unique ANUP-XXXX-XXXX codes.
 - **Access Control**: Trainers can revoke/suspend trainee access instantly.
 - **Smart Dashboard**: Personalized workout and nutrition tracking.
 

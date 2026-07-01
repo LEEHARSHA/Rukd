@@ -31,7 +31,7 @@ const TraineeLoginScreen = ({ navigation }) => {
             <View className="relative">
                 <TextInput
                 className="bg-secondary p-5 rounded-2xl text-white border border-gray-800 focus:border-primary text-center text-2xl font-bold tracking-widest uppercase"
-                placeholder="RUKD-XXXX-XXXX"
+                placeholder="ANUP-XXXX-XXXX"
                 placeholderTextColor="#444"
                 value={code}
                 onChangeText={setCode}
@@ -64,7 +64,7 @@ const TraineeLoginScreen = ({ navigation }) => {
         </View>
 
         <View className="mt-12 items-center">
-            <Text className="text-muted text-center">No code? Contact your personal trainer to get authorized access to LG Fitness.</Text>
+            <Text className="text-muted text-center">No code? Contact your personal trainer to get authorized access to Anup Fitness.</Text>
         </View>
       </View>
     </KeyboardAvoidingView>

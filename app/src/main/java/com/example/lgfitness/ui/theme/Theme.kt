@@ -24,7 +24,7 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 @Composable
-fun LGFitnessTheme(
+fun AnupFitnessTheme(
     darkTheme: Boolean = true, // Force dark theme for premium look
     content: @Composable () -> Unit
 ) {

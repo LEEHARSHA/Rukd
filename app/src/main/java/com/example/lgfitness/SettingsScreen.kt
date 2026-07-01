@@ -346,11 +346,11 @@ fun SettingsScreen(
                         }
                         SettingsDivider()
                         SettingsNavRow("Privacy Policy", Icons.Default.Policy) {
-                            openUrl(context, "https://rukd.fitness/privacy")
+                            openUrl(context, "https://anup.fitness/privacy")
                         }
                         SettingsDivider()
                         SettingsNavRow("Terms & Conditions", Icons.Default.Gavel) {
-                            openUrl(context, "https://rukd.fitness/terms")
+                            openUrl(context, "https://anup.fitness/terms")
                         }
                     }
                 }
@@ -374,18 +374,18 @@ fun SettingsScreen(
                 item { SettingsSectionTitle("About") }
                 item {
                     SettingsCard {
-                        SettingsInfoRow("App", "RUKD Fitness Coach", Icons.Default.Apps)
+                        SettingsInfoRow("App", "Anup Fitness Coach", Icons.Default.Apps)
                         SettingsDivider()
                         SettingsInfoRow("Version", APP_VERSION, Icons.Default.Info)
                         SettingsDivider()
-                        SettingsInfoRow("Developer", "RUKD Team", Icons.Default.Code)
+                        SettingsInfoRow("Developer", "Anup Fitness Team", Icons.Default.Code)
                         SettingsDivider()
                         SettingsNavRow("Website", Icons.Default.Language) {
-                            openUrl(context, "https://rukd.fitness")
+                            openUrl(context, "https://anup.fitness")
                         }
                         SettingsDivider()
                         SettingsNavRow("Instagram", Icons.Default.CameraAlt) {
-                            openUrl(context, "https://instagram.com/rukd.fitness")
+                            openUrl(context, "https://instagram.com/anup.fitness")
                         }
                     }
                 }

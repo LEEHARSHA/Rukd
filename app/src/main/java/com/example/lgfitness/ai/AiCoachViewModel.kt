@@ -26,7 +26,7 @@ class AiCoachViewModel(
     apiKey: String
 ) : AndroidViewModel(application) {
 
-    private val repository = GeminiRepository(apiKey)
+    private val repository = GrokRepository(apiKey)
     private val historyStore = ChatHistoryStore(application)
 
     private val _uiState = MutableStateFlow(AiCoachUiState())
@@ -48,8 +48,8 @@ class AiCoachViewModel(
                 _uiState.value = initialState
                 if (!repository.isConfigured()) {
                     _uiState.update {
-                        it.copy(error = GeminiErrorMapper.toUserMessage(
-                            IllegalStateException("Gemini API key not configured")
+                        it.copy(error = GrokErrorMapper.toUserMessage(
+                            IllegalStateException("Grok API key not configured")
                         ))
                     }
                 }
@@ -93,8 +93,8 @@ class AiCoachViewModel(
                     persistAsync(userId)
                 },
                 onFailure = { error ->
-                    Log.e("AiCoachViewModel", "Gemini API error: ${error.message}", error)
-                    val friendly = GeminiErrorMapper.toUserMessage(error)
+                    Log.e("AiCoachViewModel", "Grok API error: ${error.message}", error)
+                    val friendly = GrokErrorMapper.toUserMessage(error)
                     _uiState.update { state ->
                         state.copy(
                             isLoading = false,
@@ -139,7 +139,7 @@ class AiCoachViewModel(
 
     private fun welcomeMessages(): List<ChatMessage> = listOf(
         ChatMessage(
-            text = "Hi! I'm RUKD AI Coach. Ask me about workouts, nutrition, hydration, recovery, or your fitness goals.",
+            text = "Hi! I'm Anup Fitness AI Coach. Ask me about workouts, nutrition, hydration, recovery, or your fitness goals.",
             isUser = false
         )
     )

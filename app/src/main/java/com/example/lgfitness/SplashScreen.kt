@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,8 +26,6 @@ import com.example.lgfitness.ui.theme.NeonGreen
 import kotlinx.coroutines.delay
 
 private const val SPLASH_DURATION_MS = 2800L
-private const val TITLE = "Fitness Species"
-private const val SUBTITLE = "Powered by RUKD"
 
 @Composable
 fun SplashScreen(
@@ -35,6 +34,8 @@ fun SplashScreen(
     onNext: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val title = stringResource(R.string.app_name)
+    val subtitle = stringResource(R.string.app_subtitle)
     var animationDone by remember { mutableStateOf(false) }
     var sessionChecked by remember { mutableStateOf(false) }
 
@@ -71,7 +72,7 @@ fun SplashScreen(
     val glowAlpha = ((t - 0.25f) / 0.3f).coerceIn(0f, 0.85f)
     val logoRotationY = ((t - 0.3f) / 0.25f).coerceIn(0f, 1f) * 18f
 
-    val titleChars = TITLE.length
+    val titleChars = title.length
     val titleStart = 0.38f
     val titleEnd = 0.72f
     val titleProgress = ((t - titleStart) / (titleEnd - titleStart)).coerceIn(0f, 1f)
@@ -105,8 +106,8 @@ fun SplashScreen(
             modifier = Modifier.scale(pulseScale)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                contentDescription = "RUKD Logo",
+                painter = painterResource(id = R.drawable.ic_app_logo),
+                contentDescription = "Anup Fitness Logo",
                 modifier = Modifier
                     .size(120.dp)
                     .scale(logoScale)
@@ -120,7 +121,7 @@ fun SplashScreen(
             Spacer(modifier = Modifier.height(28.dp))
 
             Row {
-                TITLE.forEachIndexed { index, char ->
+                title.forEachIndexed { index, char ->
                     val charAlpha = if (index < visibleLetters) 1f else 0f
                     val charOffset = if (index < visibleLetters) 0.dp else 8.dp
                     Text(
@@ -140,7 +141,7 @@ fun SplashScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = SUBTITLE,
+                text = subtitle,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = NeonGreen,

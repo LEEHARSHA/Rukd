@@ -43,6 +43,12 @@ app.use(
 );
 
 app.use(
+  '/api/coach',
+  require('./routes/coachRoutes')
+);
+
+
+app.use(
   '/api/trainee',
   require('./routes/traineeRoutes')
 );
@@ -66,7 +72,7 @@ app.use(
 app.get('/', (req, res) => {
     res.json({
         status: "online",
-        service: "RUKD Backend"
+        service: "Anup Fitness Backend"
     });
 });
 

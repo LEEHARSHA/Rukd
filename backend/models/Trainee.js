@@ -12,10 +12,13 @@ const TraineeSchema = new mongoose.Schema({
   height: { type: Number }, // in cm
   weight: { type: Number }, // in kg
 
+  googleUid: { type: String, sparse: true, index: true },
+  profileImageUrl: { type: String },
+
   trainingMode: {
     type: String,
-    enum: ['PERSONAL_TRAINING', 'SELF_GUIDED'],
-    default: 'PERSONAL_TRAINING'
+    enum: ['PERSONAL_TRAINING', 'SELF_GUIDED', null],
+    default: null
   },
 
   fitnessGoal: {
@@ -76,6 +79,7 @@ const TraineeSchema = new mongoose.Schema({
     enum: ['Pending', 'Active'],
     default: 'Pending'
   },
+  hasSeenProgressiveOverloadPopup: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true },
   role: { type: String, default: 'trainee' },
   isOnboarded: { type: Boolean, default: false },

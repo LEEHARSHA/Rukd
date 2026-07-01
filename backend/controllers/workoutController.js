@@ -215,6 +215,12 @@ const selectSplitTemplate = (trainee) => {
     return days >= 5 ? 'CUTTING_PPL' : 'CUTTING_UPPER_LOWER';
   }
 
+  if (goal === 'ATHLETE_TRAINING') {
+    if (level === 'Beginner') return 'FULL_BODY';
+    if (level === 'Intermediate') return 'UPPER_LOWER';
+    return days >= 5 ? 'BULKING_PPL' : 'PPL_5DAY';
+  }
+
   return 'FULL_BODY';
 };
 

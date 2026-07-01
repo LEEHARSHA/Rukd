@@ -34,7 +34,7 @@ fun AiCoachScreen(
     aiCoachViewModel: AiCoachViewModel = viewModel(
         factory = AiCoachViewModelFactory(
             LocalContext.current.applicationContext as Application,
-            BuildConfig.GEMINI_API_KEY
+            BuildConfig.GROK_API_KEY
         )
     )
 ) {
@@ -61,8 +61,8 @@ fun AiCoachScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("🤖 RUKD AI Coach", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("Powered by Gemini 2.0 Flash", color = Color.Gray, fontSize = 11.sp)
+                        Text("🤖 Anup Fitness AI Coach", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Powered by xAI Grok", color = Color.Gray, fontSize = 11.sp)
                     }
                 },
                 navigationIcon = {
@@ -186,7 +186,7 @@ fun AiCoachScreen(
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(Modifier.width(10.dp))
-                                    Text("RUKD AI Coach is thinking…", color = Color.Gray, fontSize = 13.sp)
+                                    Text("Anup Fitness AI Coach is thinking…", color = Color.Gray, fontSize = 13.sp)
                                 }
                             }
                         }

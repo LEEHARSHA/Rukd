@@ -21,7 +21,7 @@ const SplashScreen = ({ navigation }) => {
           animation="fadeInUp"
           className="text-white text-4xl font-bold mt-4 tracking-widest"
         >
-          RUKD <Text className="text-primary">FITNESS</Text>
+          ANUP <Text className="text-primary">FITNESS</Text>
         </Animatable.Text>
         <Animatable.Text
           animation="fadeInUp"

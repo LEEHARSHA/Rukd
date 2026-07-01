@@ -1,6 +1,45 @@
 const Trainee = require('../models/Trainee');
 const DynamicNutrition = require('../models/DynamicNutrition');
 const ProgressLog = require('../models/ProgressLog');
+const CalorieLog = require('../models/CalorieLog');
+
+const todayDateString = () => new Date().toISOString().split('T')[0];
+
+const sumTodayIntake = async (traineeId) => {
+  const logs = await CalorieLog.find({ trainee: traineeId, date: todayDateString() });
+  return logs.reduce(
+    (acc, log) => ({
+      consumedCalories: acc.consumedCalories + (log.calories || 0),
+      consumedProtein: acc.consumedProtein + (log.protein || 0),
+      consumedCarbs: acc.consumedCarbs + (log.carbs || 0),
+      consumedFats: acc.consumedFats + (log.fats || 0)
+    }),
+    { consumedCalories: 0, consumedProtein: 0, consumedCarbs: 0, consumedFats: 0 }
+  );
+};
+
+const syncMealCalorieLog = async (traineeId, mealName, meal, status) => {
+  const date = todayDateString();
+  const filter = { trainee: traineeId, date, mealName };
+
+  if (status === 'Completed' && meal) {
+    await CalorieLog.findOneAndUpdate(
+      filter,
+      {
+        trainee: traineeId,
+        date,
+        mealName,
+        calories: meal.calories || 0,
+        protein: meal.protein || 0,
+        carbs: meal.carbs || 0,
+        fats: meal.fats || 0
+      },
+      { upsert: true, new: true }
+    );
+  } else {
+    await CalorieLog.deleteMany(filter);
+  }
+};
 
 // 1. Core Target Calculations
 const calculateCoreTargets = (trainee) => {
@@ -36,6 +75,8 @@ const calculateCoreTargets = (trainee) => {
     dailyCalories -= 600; // 500 to 700
   } else if (fitnessGoal === 'BODY_RECOMPOSITION') {
     dailyCalories -= 150; // 100 to 200
+  } else if (fitnessGoal === 'ATHLETE_TRAINING') {
+    dailyCalories += 200; // performance maintenance / slight surplus
   }
 
   // Calorie floor
@@ -149,7 +190,7 @@ const isFoodAllowed = (food, dietType) => {
 };
 
 // 2. Intelligent portion size meal plan generator
-const generateCustomMealPlan = (calories, protein, carbs, fat, dietType, budgetType) => {
+const generateCustomMealPlan = (calories, protein, carbs, fat, dietType, budgetType, dayName = 'Monday') => {
   // Grab food database by budget (fallback to Medium or Low if empty)
   const budgetFoods = FOOD_DATABASE[budgetType] || FOOD_DATABASE['Medium Budget'];
   
@@ -189,6 +230,9 @@ const generateCustomMealPlan = (calories, protein, carbs, fat, dietType, budgetT
     BeforeBed: { cal: 0.04, p: 0.03, c: 0.02, f: 0.10 }
   };
 
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dayOffset = days.indexOf(dayName) === -1 ? 0 : days.indexOf(dayName);
+
   const plan = {};
   const mealNames = Object.keys(mealRatios);
 
@@ -199,10 +243,9 @@ const generateCustomMealPlan = (calories, protein, carbs, fat, dietType, budgetT
     const targetC = carbs * ratio.c;
     const targetF = fat * ratio.f;
 
-    // Select primary protein source for this meal
-    const pFood = getFoodItem(proteinSources, idx);
-    // Select primary carb source
-    const cFood = getFoodItem(carbSources, idx + 1);
+    // Use dayOffset to rotate food selection
+    const pFood = getFoodItem(proteinSources, idx + dayOffset);
+    const cFood = getFoodItem(carbSources, idx + 1 + dayOffset);
 
     // Solve portion sizes:
     // portionP * pFood.p/100 + portionC * cFood.p/100 = targetP
@@ -393,13 +436,15 @@ exports.getNutritionDashboard = async (req, res) => {
       }
     });
     const nutritionScore = Math.round((completedCount / meals.length) * 100);
+    const dailyIntake = await sumTodayIntake(trainee._id);
 
     return res.json({
       trainingMode: 'SELF_GUIDED',
       isOnboarded: true,
       plan: activePlan,
       nutritionScore,
-      adjustmentLogged
+      adjustmentLogged,
+      dailyIntake
     });
 
   } catch (error) {
@@ -430,10 +475,14 @@ exports.updateMealStatus = async (req, res) => {
       return res.status(404).json({ message: 'Active nutrition plan not found' });
     }
 
+    const meal = activePlan.mealPlan[mealName];
+
     // Update individual meal status
-    activePlan.mealPlan[mealName].status = status;
+    meal.status = status;
     activePlan.markModified('mealPlan');
     await activePlan.save();
+
+    await syncMealCalorieLog(req.user._id, mealName, meal, status);
 
     // Recalculate Score
     let completedCount = 0;
@@ -442,10 +491,13 @@ exports.updateMealStatus = async (req, res) => {
     });
     const score = Math.round((completedCount / validMeals.length) * 100);
 
+    const dailyIntake = await sumTodayIntake(req.user._id);
+
     res.json({
       message: 'Meal status updated successfully',
-      plan: activePlan,
-      nutritionScore: score
+      plan: activePlan.toObject ? activePlan.toObject() : activePlan,
+      nutritionScore: score,
+      dailyIntake
     });
 
   } catch (error) {

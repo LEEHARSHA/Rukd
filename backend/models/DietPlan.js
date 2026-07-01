@@ -28,6 +28,7 @@ const DietPlanSchema = new mongoose.Schema({
     timing: { type: String }
   }],
   waterTarget: { type: Number },
+  notes: { type: String },
   createdAt: { type: Date, default: Date.now }
 });
 

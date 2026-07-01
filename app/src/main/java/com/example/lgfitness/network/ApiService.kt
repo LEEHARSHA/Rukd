@@ -81,17 +81,42 @@ interface ApiService {
         @Body request: CreateTraineeRequest
     ): Response<CreateTraineeResponse>
 
+    @PUT("api/coach/trainee/reset-password")
+    suspend fun resetTraineePassword(
+        @Header("Authorization") token: String,
+        @Body request: ResetPasswordRequest
+    ): Response<SimpleResponse>
+
+    @DELETE("api/coach/trainee/{traineeId}")
+    suspend fun deleteTrainee(
+        @Header("Authorization") token: String,
+        @Path("traineeId") traineeId: String
+    ): Response<SimpleResponse>
+
     @POST("api/trainer/workout")
     suspend fun updateWorkout(
         @Header("Authorization") token: String,
         @Body request: UpdateWorkoutRequest
     ): Response<Unit>
 
+    @GET("api/trainer/trainee-workout/{traineeId}")
+    suspend fun getTraineeWorkout(
+        @Header("Authorization") token: String,
+        @Path("traineeId") traineeId: String
+    ): Response<List<WorkoutPlan>>
+
     @POST("api/trainer/diet")
     suspend fun updateDiet(
         @Header("Authorization") token: String,
         @Body request: UpdateDietRequest
     ): Response<Unit>
+
+    @GET("api/trainer/trainee-diet/{traineeId}/{day}")
+    suspend fun getTraineeDietByDay(
+        @Header("Authorization") token: String,
+        @Path("traineeId") traineeId: String,
+        @Path("day") day: String
+    ): Response<DietPlan>
 
     @GET("api/trainer/trainee-progress/{traineeId}")
     suspend fun getTraineeProgress(
@@ -198,6 +223,11 @@ interface ApiService {
         @Header("Authorization") token: String,
         @Path("day") day: String
     ): Response<DietPlan>
+
+    @GET("api/trainee/recipes")
+    suspend fun getDailyRecipes(
+        @Header("Authorization") token: String
+    ): Response<List<Recipe>>
 
     // ================= SLEEP TRACKING =================
 

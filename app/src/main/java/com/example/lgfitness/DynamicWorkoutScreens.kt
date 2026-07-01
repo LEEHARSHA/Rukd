@@ -51,6 +51,7 @@ fun DynamicWorkoutScreen(
     var activeRest by remember { mutableIntStateOf(0) }
 
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showProgressiveOverloadPopup by remember { mutableStateOf(false) }
 
     val loggedSets = remember { mutableStateMapOf<String, List<Pair<Double, Int>>>() }
 
@@ -67,6 +68,9 @@ fun DynamicWorkoutScreen(
 
     LaunchedEffect(Unit) {
         viewModel.fetchSleepAnalytics()
+        if (viewModel.traineeDashboard?.trainee?.hasSeenProgressiveOverloadPopup == false) {
+            showProgressiveOverloadPopup = true
+        }
     }
 
     LaunchedEffect(isTraining, isPaused) {
@@ -113,6 +117,9 @@ fun DynamicWorkoutScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item {
+                ProgressiveOverloadTipCard()
+            }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(DAYS) { day ->
@@ -293,6 +300,15 @@ fun DynamicWorkoutScreen(
         LogSleepDialog(
             viewModel = viewModel,
             onDismiss = { showSleepDialog = false }
+        )
+    }
+
+    if (showProgressiveOverloadPopup) {
+        ProgressiveOverloadPopup(
+            onDismiss = {
+                showProgressiveOverloadPopup = false
+                viewModel.markProgressiveOverloadPopupSeen()
+            }
         )
     }
 }

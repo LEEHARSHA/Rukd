@@ -24,7 +24,8 @@ class SessionManager(private val context: Context) {
         val KEY_FIREBASE_UID = stringPreferencesKey("firebase_uid")
 
         fun normalizeRole(role: String?): String? {
-            return role?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val normalized = role?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            return if (normalized == "coach") "trainer" else normalized
         }
     }
 

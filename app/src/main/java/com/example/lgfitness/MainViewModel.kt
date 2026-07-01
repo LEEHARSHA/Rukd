@@ -32,6 +32,7 @@ import java.io.File
 
 class MainViewModel : ViewModel(), SensorEventListener {
     var isLoading by mutableStateOf(false)
+    private val traineeRepository = TraineeRepository()
     var errorMessage by mutableStateOf<String?>(null)
     var authResponse by mutableStateOf<AuthResponse?>(null)
 
@@ -71,6 +72,9 @@ class MainViewModel : ViewModel(), SensorEventListener {
     var waterTracker by mutableStateOf<WaterTrackerData?>(null)
     var waterHistory by mutableStateOf<WaterHistoryResponse?>(null)
     var nutritionDashboard by mutableStateOf<NutritionDashboardResponse?>(null)
+    var currentTraineeDiet by mutableStateOf<DietPlan?>(null)
+    var currentTraineeWorkout by mutableStateOf<List<WorkoutPlan>>(emptyList())
+    var dailyRecipes by mutableStateOf<List<Recipe>>(emptyList())
     private var waterReminderShownThisSession = false
 
     var pendingGoogleAccount by mutableStateOf<PendingGoogleAccount?>(null)
@@ -78,14 +82,11 @@ class MainViewModel : ViewModel(), SensorEventListener {
     var pendingGoogleSignInRole by mutableStateOf("trainee")
     var googleSignInStatusMessage by mutableStateOf<String?>(null)
 
-    private fun getErrorMessage(response: retrofit2.Response<*>): String {
-        return try {
-            val errorBody = response.errorBody()?.string()
-            org.json.JSONObject(errorBody ?: "").getString("message")
-        } catch (e: Exception) {
-            response.message() ?: "Unknown error"
-        }
-    }
+    private fun getErrorMessage(response: retrofit2.Response<*>): String =
+        NetworkErrorMapper.mapHttpResponse(response)
+
+    private fun networkError(throwable: Throwable): String =
+        NetworkErrorMapper.mapThrowable(throwable)
 
     // ================= HEALTH CONNECT & SENSORS =================
 
@@ -159,7 +160,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     }
                     fetchTraineeDashboard()
                 } catch (e: Exception) {
-                    if (showLoading) errorMessage = "Sync failed: ${e.message}"
+                    if (showLoading) errorMessage = networkError(e)
                 } finally {
                     if (showLoading) isLoading = false
                 }
@@ -171,7 +172,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     RetrofitClient.instance.logSteps("Bearer $token", StepLogRequest(sensorSteps, "Sensor", dailyStepsGoal))
                     fetchTraineeDashboard()
                 } catch (e: Exception) {
-                    if (showLoading) errorMessage = "Sensor sync failed: ${e.message}"
+                    if (showLoading) errorMessage = networkError(e)
                 } finally {
                     if (showLoading) isLoading = false
                 }
@@ -219,7 +220,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 }
             } catch (e: Exception) {
                 android.util.Log.e("RUKD_LOG", "AUTO_LOGIN_ERROR: ${e.localizedMessage}")
-                onResult(false, "Connection error")
+                onResult(false, networkError(e))
             } finally {
                 isLoading = false
             }
@@ -230,9 +231,32 @@ class MainViewModel : ViewModel(), SensorEventListener {
         viewModelScope.launch {
             SessionManager(context).clearSession()
             GoogleAuthManager.signOut()
-            authResponse = null
+            clearUserData()
             onComplete()
         }
+    }
+
+    private fun clearUserData() {
+        authResponse = null
+        trainees = emptyList()
+        lastGeneratedCode = null
+        traineeDashboard = null
+        traineeProgressLogs = emptyList()
+        pendingTrainers = emptyList()
+        comparisonResult = null
+        aiRecommendation = null
+        sleepAnalytics = null
+        workoutDashboard = null
+        workoutAnalytics = null
+        traineeSettings = null
+        trainerSettings = null
+        waterTracker = null
+        waterHistory = null
+        nutritionDashboard = null
+        pendingGoogleAccount = null
+        showGoogleRegisterDialog = false
+        errorMessage = null
+        waterReminderShownThisSession = false
     }
 
     fun loginTrainer(context: Context, request: TrainerLoginRequest, onSuccess: () -> Unit) {
@@ -250,7 +274,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = "Login failed: ${getErrorMessage(response)}"
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage ?: "Unknown error"
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -272,7 +296,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = getErrorMessage(response)
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage ?: "Network error"
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -291,7 +315,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = getErrorMessage(response)
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage ?: "Network error"
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -313,7 +337,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = "Login failed: ${getErrorMessage(response)}"
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage ?: "Unknown error"
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -324,7 +348,6 @@ class MainViewModel : ViewModel(), SensorEventListener {
 
     sealed class GoogleSignInResult {
         data class Success(val auth: AuthResponse) : GoogleSignInResult()
-        object NotRegistered : GoogleSignInResult()
         data class Error(val message: String) : GoogleSignInResult()
     }
 
@@ -338,59 +361,51 @@ class MainViewModel : ViewModel(), SensorEventListener {
         onResult: (GoogleSignInResult) -> Unit
     ) {
         val normalizedEmail = email.trim().lowercase()
-        pendingGoogleSignInRole = requestedRole
+        val role = SessionManager.normalizeRole(requestedRole) ?: "trainee"
+        pendingGoogleSignInRole = role
 
         viewModelScope.launch {
             isLoading = true
-            googleSignInStatusMessage = "Checking your account…"
+            googleSignInStatusMessage = "Signing in with Google…"
             errorMessage = null
+            showGoogleRegisterDialog = false
+            pendingGoogleAccount = null
 
-            // Step 2: Authenticate with Firebase if token is available
-            if (!idToken.isNullOrBlank()) {
-                GoogleAuthManager.firebaseAuthWithGoogle(idToken) { success, _, _ ->
-                    if (success) android.util.Log.d("RUKD_LOG", "FIREBASE_AUTH_SUCCESS")
-                    else android.util.Log.w("RUKD_LOG", "FIREBASE_AUTH_FAILED (continuing with email check)")
-                }
-            }
-
-            // Step 4: Call Backend API to check MongoDB
-            android.util.Log.d("RUKD_LOG", "DATABASE_CHECK_START email=$normalizedEmail")
             try {
-                val response = RetrofitClient.instance.googleLogin(
-                    GoogleLoginRequest(email = normalizedEmail, googleUid = googleUid, name = displayName)
-                )
-
-                if (response.isSuccessful) {
-                    val body = response.body()!!
-                    if (body.success && body.user != null && !body.token.isNullOrBlank()) {
-                        android.util.Log.d("RUKD_LOG", "DATABASE_USER_FOUND")
-                        val auth = AuthResponse(
-                            _id = body.user._id,
-                            name = body.user.name,
-                            email = body.user.email,
-                            role = body.role ?: body.user.role ?: "trainee",
-                            token = body.token,
-                            status = body.user.status,
-                            trainingMode = body.user.trainingMode,
-                            onboardingCompleted = body.user.onboardingCompleted
-                        )
-                        authResponse = auth
-                        persistSession(context, auth, googleUid)
-                        android.util.Log.d("RUKD_LOG", "DASHBOARD_NAVIGATION")
-                        onResult(GoogleSignInResult.Success(auth))
-                    } else {
-                        android.util.Log.d("RUKD_LOG", "DATABASE_USER_NOT_FOUND")
-                        pendingGoogleAccount = PendingGoogleAccount(normalizedEmail, displayName, googleUid)
-                        showGoogleRegisterDialog = true
-                        onResult(GoogleSignInResult.NotRegistered)
-                    }
+                val auth = if (!idToken.isNullOrBlank()) {
+                    android.util.Log.d("RUKD_LOG", "GOOGLE_ID_TOKEN_RECEIVED")
+                    android.util.Log.d("RUKD_LOG", "GOOGLE_AUTH_API_CALLED")
+                    android.util.Log.d("RUKD_LOG", "GOOGLE_AUTH_API_CALLED endpoint=/api/auth/google")
+                    signInWithGoogleIdToken(idToken, role)
                 } else {
-                    val msg = getErrorMessage(response)
-                    errorMessage = msg
-                    onResult(GoogleSignInResult.Error(msg))
+                    android.util.Log.w("RUKD_LOG", "GOOGLE_ID_TOKEN_MISSING — fallback email sign-in")
+                    android.util.Log.d("RUKD_LOG", "GOOGLE_AUTH_API_CALLED")
+                    android.util.Log.d("RUKD_LOG", "GOOGLE_AUTH_API_CALLED endpoint=/api/auth/google-login")
+                    signInWithGoogleEmailFallback(normalizedEmail, displayName, googleUid)
                 }
+
+                if (auth == null) {
+                    android.util.Log.e("RUKD_LOG", "GOOGLE_LOGIN_FAILED")
+                    android.util.Log.e("RUKD_LOG", "GOOGLE_LOGIN_FAILED empty auth response")
+                    onResult(GoogleSignInResult.Error("Sign-in failed. Please try again."))
+                    return@launch
+                }
+
+                authResponse = auth
+                persistSession(context, auth, googleUid)
+                if (!idToken.isNullOrBlank()) {
+                    GoogleAuthManager.firebaseAuthWithGoogle(idToken)
+                }
+                android.util.Log.d("RUKD_LOG", "GOOGLE_LOGIN_SUCCESS")
+                android.util.Log.d(
+                    "RUKD_LOG",
+                    "GOOGLE_LOGIN_SUCCESS role=${auth.role} onboarded=${auth.onboardingCompleted}"
+                )
+                onResult(GoogleSignInResult.Success(auth))
             } catch (e: Exception) {
-                val msg = "Network error: ${e.localizedMessage}"
+                android.util.Log.e("RUKD_LOG", "GOOGLE_LOGIN_FAILED")
+                android.util.Log.e("RUKD_LOG", "GOOGLE_LOGIN_FAILED", e)
+                val msg = networkError(e)
                 errorMessage = msg
                 onResult(GoogleSignInResult.Error(msg))
             } finally {
@@ -398,6 +413,51 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 googleSignInStatusMessage = null
             }
         }
+    }
+
+    private suspend fun signInWithGoogleIdToken(idToken: String, requestedRole: String): AuthResponse? {
+        val response = RetrofitClient.instance.googleSignIn(
+            GoogleSignInRequest(idToken = idToken, role = requestedRole)
+        )
+        if (!response.isSuccessful) {
+            throw IllegalStateException(getErrorMessage(response))
+        }
+        val body = response.body() ?: throw IllegalStateException("Empty server response")
+        if (body.token.isBlank()) {
+            throw IllegalStateException("Server did not return a session token")
+        }
+        android.util.Log.d("RUKD_LOG", "GOOGLE_USER_FOUND")
+        android.util.Log.d("RUKD_LOG", "GOOGLE_USER_FOUND role=${body.role}")
+        return body
+    }
+
+    private suspend fun signInWithGoogleEmailFallback(
+        email: String,
+        displayName: String?,
+        googleUid: String
+    ): AuthResponse? {
+        val response = RetrofitClient.instance.googleLogin(
+            GoogleLoginRequest(email = email, googleUid = googleUid, name = displayName)
+        )
+        if (!response.isSuccessful) {
+            throw IllegalStateException(getErrorMessage(response))
+        }
+        val body = response.body() ?: throw IllegalStateException("Empty server response")
+        if (!body.success || body.user == null || body.token.isNullOrBlank()) {
+            throw IllegalStateException(body.message ?: "Google sign-in failed")
+        }
+        android.util.Log.d("RUKD_LOG", "GOOGLE_USER_FOUND")
+        android.util.Log.d("RUKD_LOG", "GOOGLE_USER_FOUND (fallback)")
+        return AuthResponse(
+            _id = body.user._id,
+            name = body.user.name,
+            email = body.user.email,
+            role = body.role ?: body.user.role ?: "trainee",
+            token = body.token,
+            status = body.user.status,
+            trainingMode = body.user.trainingMode,
+            onboardingCompleted = body.user.onboardingCompleted
+        )
     }
 
     fun registerGoogleUser(context: Context, role: String, onResult: (GoogleSignInResult) -> Unit) {
@@ -441,7 +501,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     onResult(GoogleSignInResult.Error(getErrorMessage(response)))
                 }
             } catch (e: Exception) {
-                onResult(GoogleSignInResult.Error("Network error: ${e.localizedMessage}"))
+                onResult(GoogleSignInResult.Error(networkError(e)))
             } finally {
                 isLoading = false
             }
@@ -461,7 +521,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     traineeDashboard = response.body()
                     waterTracker = response.body()?.waterTracker
                 } else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to load dashboard" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -475,7 +535,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     workoutDashboard = response.body()
                     workoutAnalytics = response.body()?.analytics
                 }
-            } catch (e: Exception) { errorMessage = "Failed to load workout plan" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { onComplete?.invoke() }
         }
     }
@@ -490,7 +550,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     fetchWorkoutDashboard()
                     onSuccess()
                 } else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to log workout" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -504,7 +564,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.getTrainees("Bearer $token")
                 if (response.isSuccessful) trainees = response.body() ?: emptyList()
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to load trainees" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -521,7 +581,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     fetchTrainees()
                     onSuccess()
                 } else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to add trainee" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -534,8 +594,127 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.activateTrainee("Bearer $token", traineeId, ActivateTraineeRequest(password))
                 if (response.isSuccessful) { fetchTrainees(); onSuccess() }
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Activation failed" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
+        }
+    }
+
+    fun resetTraineePassword(traineeId: String, newPassword: String, onSuccess: () -> Unit, onError: (String) -> Unit = {}) {
+        val token = authResponse?.token
+        if (token.isNullOrBlank()) {
+            val msg = "Not logged in"
+            errorMessage = msg
+            onError(msg)
+            return
+        }
+        viewModelScope.launch {
+            isLoading = true
+            errorMessage = null
+            android.util.Log.d("RUKD_LOG", "ViewModel: resetTraineePassword called for traineeId=$traineeId")
+            android.util.Log.d("RUKD_LOG", "API request sent: PUT /api/coach/trainee/reset-password")
+            try {
+                val response = traineeRepository.resetTraineePassword(token, traineeId, newPassword)
+                if (response.isSuccessful) {
+                    android.util.Log.d("RUKD_LOG", "ViewModel: resetTraineePassword success, refreshing trainees")
+                    fetchTrainees()
+                    onSuccess()
+                } else {
+                    val msg = getErrorMessage(response)
+                    errorMessage = msg
+                    android.util.Log.e("RUKD_LOG", "ViewModel: resetTraineePassword failed: $msg")
+                    onError(msg)
+                }
+            } catch (e: Exception) {
+                val msg = networkError(e)
+                errorMessage = msg
+                android.util.Log.e("RUKD_LOG", "ViewModel: resetTraineePassword exception", e)
+                onError(msg)
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    fun fetchTraineeDietByDay(traineeId: String, day: String) {
+        val token = authResponse?.token ?: return
+        viewModelScope.launch {
+            isLoading = true
+            android.util.Log.d("DIET_LOAD", "Requesting diet for trainee $traineeId day $day")
+            try {
+                val response = RetrofitClient.instance.getTraineeDietByDay("Bearer $token", traineeId, day)
+                if (response.isSuccessful) {
+                    currentTraineeDiet = response.body()
+                    android.util.Log.d("DIET_LOAD", "Success: ${response.body()?.targetCalories} kcal")
+                } else {
+                    errorMessage = getErrorMessage(response)
+                    android.util.Log.e("DIET_LOAD", "Error: ${getErrorMessage(response)}")
+                }
+            } catch (e: Exception) { 
+                errorMessage = networkError(e)
+                android.util.Log.e("DIET_LOAD", "Exception: ${e.message}")
+            }
+            finally { isLoading = false }
+        }
+    }
+
+    fun fetchTraineeWorkout(traineeId: String) {
+        val token = authResponse?.token ?: return
+        viewModelScope.launch {
+            isLoading = true
+            currentTraineeWorkout = emptyList() // Clear previous state to avoid UI flicker/incorrect data
+            android.util.Log.d("WORKOUT_LOAD", "Requesting workout for trainee $traineeId")
+            try {
+                val response = RetrofitClient.instance.getTraineeWorkout("Bearer $token", traineeId)
+                if (response.isSuccessful) {
+                    val body = response.body() ?: emptyList()
+                    currentTraineeWorkout = body
+                    android.util.Log.d("WORKOUT_LOADED", "Success: found ${body.size} plans for trainee $traineeId")
+                } else {
+                    errorMessage = getErrorMessage(response)
+                    android.util.Log.e("WORKOUT_LOAD", "Error: ${getErrorMessage(response)}")
+                }
+            } catch (e: Exception) { 
+                errorMessage = networkError(e)
+                android.util.Log.e("WORKOUT_LOAD", "Exception: ${e.message}")
+            }
+            finally { isLoading = false }
+        }
+    }
+
+    fun deleteTrainee(traineeId: String, onSuccess: () -> Unit, onError: (String) -> Unit = {}) {
+        val token = authResponse?.token
+        if (token.isNullOrBlank()) {
+            val msg = "Not logged in"
+            errorMessage = msg
+            onError(msg)
+            return
+        }
+        viewModelScope.launch {
+            isLoading = true
+            errorMessage = null
+            android.util.Log.d("RUKD_LOG", "ViewModel: deleteTrainee called for traineeId=$traineeId")
+            android.util.Log.d("RUKD_LOG", "API request sent: DELETE /api/coach/trainee/$traineeId")
+            try {
+                val response = traineeRepository.deleteTrainee(token, traineeId)
+                if (response.isSuccessful) {
+                    android.util.Log.d("RUKD_LOG", "ViewModel: deleteTrainee success, removing from list")
+                    trainees = trainees.filter { it._id != traineeId }
+                    fetchTrainees()
+                    onSuccess()
+                } else {
+                    val msg = getErrorMessage(response)
+                    errorMessage = msg
+                    android.util.Log.e("RUKD_LOG", "ViewModel: deleteTrainee failed: $msg")
+                    onError(msg)
+                }
+            } catch (e: Exception) {
+                val msg = networkError(e)
+                errorMessage = msg
+                android.util.Log.e("RUKD_LOG", "ViewModel: deleteTrainee exception", e)
+                onError(msg)
+            } finally {
+                isLoading = false
+            }
         }
     }
 
@@ -543,11 +722,21 @@ class MainViewModel : ViewModel(), SensorEventListener {
         val token = authResponse?.token ?: return
         viewModelScope.launch {
             isLoading = true
+            android.util.Log.d("WORKOUT_SAVE_REQUEST", "Sending workout for trainee $traineeId with ${workoutPlan.size} days")
             try {
                 val response = RetrofitClient.instance.updateWorkout("Bearer $token", UpdateWorkoutRequest(traineeId, workoutPlan))
-                if (response.isSuccessful) onSuccess()
-                else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Update failed" }
+                if (response.isSuccessful) {
+                    android.util.Log.d("WORKOUT_UPDATED", "Success for trainee $traineeId")
+                    fetchTraineeWorkout(traineeId) // Refresh local state after save
+                    onSuccess()
+                } else {
+                    errorMessage = getErrorMessage(response)
+                    android.util.Log.e("WORKOUT_SAVE", "Error: ${getErrorMessage(response)}")
+                }
+            } catch (e: Exception) { 
+                errorMessage = networkError(e)
+                android.util.Log.e("WORKOUT_SAVE", "Exception: ${e.message}")
+            }
             finally { isLoading = false }
         }
     }
@@ -557,6 +746,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
         val role = authResponse?.role ?: "trainee"
         viewModelScope.launch {
             isLoading = true
+            android.util.Log.d("DIET_SAVE", "Sending diet for trainee $traineeId role $role")
             try {
                 val response = if (role == "trainer" || role == "admin") {
                     RetrofitClient.instance.updateDiet("Bearer $token", UpdateDietRequest(traineeId, dietPlan))
@@ -565,9 +755,17 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     val today = days[java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) - 1]
                     RetrofitClient.instance.updateSelfDiet("Bearer $token", UpdateSelfDietRequest(today, dietPlan))
                 }
-                if (response.isSuccessful) onSuccess()
-                else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Update failed" }
+                if (response.isSuccessful) {
+                    android.util.Log.d("DIET_SAVE", "Success")
+                    onSuccess()
+                } else {
+                    errorMessage = getErrorMessage(response)
+                    android.util.Log.e("DIET_SAVE", "Error: ${getErrorMessage(response)}")
+                }
+            } catch (e: Exception) { 
+                errorMessage = networkError(e)
+                android.util.Log.e("DIET_SAVE", "Exception: ${e.message}")
+            }
             finally { isLoading = false }
         }
     }
@@ -580,7 +778,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.logProgress("Bearer $token", log)
                 if (response.isSuccessful) { fetchTraineeDashboard(); onSuccess() }
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Logging failed" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -593,7 +791,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.getTraineeProgress("Bearer $token", traineeId)
                 if (response.isSuccessful) traineeProgressLogs = response.body() ?: emptyList()
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to load progress" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -609,7 +807,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.uploadProgressPhoto("Bearer $token", body, typePart)
                 if (response.isSuccessful) { fetchTraineeDashboard(); onSuccess() }
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Upload failed" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -624,7 +822,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.uploadTrainerId("Bearer $token", body)
                 if (response.isSuccessful) onSuccess()
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Upload failed" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -637,7 +835,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.getPendingTrainers("Bearer $token")
                 if (response.isSuccessful) pendingTrainers = response.body() ?: emptyList()
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to load trainers" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -650,7 +848,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.verifyTrainer("Bearer $token", trainerId, VerifyTrainerRequest(status))
                 if (response.isSuccessful) { fetchPendingTrainers(); onSuccess() }
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Verification failed" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -663,7 +861,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.logCalories("Bearer $token", request)
                 if (response.isSuccessful) { fetchTraineeDashboard(); onSuccess() }
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to log calories" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -707,7 +905,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     fetchTraineeDashboard()
                     onSuccess()
                 } else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to add water" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
         }
     }
 
@@ -721,7 +919,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     fetchTraineeDashboard()
                     onSuccess()
                 } else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to remove water" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
         }
     }
 
@@ -738,7 +936,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.logSteps("Bearer $token", StepLogRequest(steps))
                 if (response.isSuccessful) { fetchTraineeDashboard(); onSuccess() }
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to log steps" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -751,12 +949,19 @@ class MainViewModel : ViewModel(), SensorEventListener {
             try {
                 val response = RetrofitClient.instance.getNutritionDashboard("Bearer $token")
                 if (response.isSuccessful) {
-                    nutritionDashboard = response.body()
+                    val body = response.body()
+                    nutritionDashboard = body?.let { dash ->
+                        dash.copy(
+                            dailyIntake = NutritionIntakeCalculator.resolveIntake(dash.plan, dash.dailyIntake),
+                            nutritionScore = dash.nutritionScore
+                                ?: NutritionIntakeCalculator.nutritionScore(dash.plan)
+                        )
+                    }
                 } else {
                     errorMessage = getErrorMessage(response)
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage ?: "Failed to load nutrition plan"
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
                 onComplete?.invoke()
@@ -767,6 +972,21 @@ class MainViewModel : ViewModel(), SensorEventListener {
     fun updateNutritionMealStatus(mealName: String, status: String) {
         val token = authResponse?.token ?: return
         if (authResponse?.trainingMode != "SELF_GUIDED") return
+
+        // Instant UI: update meal status + calorie bar before network returns
+        nutritionDashboard = nutritionDashboard?.let { dash ->
+            val plan = dash.plan ?: return@let dash
+            val meals = plan.mealPlan?.toMutableMap() ?: return@let dash
+            val meal = meals[mealName] ?: return@let dash
+            meals[mealName] = meal.copy(status = status)
+            val updatedPlan = plan.copy(mealPlan = meals)
+            dash.copy(
+                plan = updatedPlan,
+                dailyIntake = NutritionIntakeCalculator.fromPlan(updatedPlan),
+                nutritionScore = NutritionIntakeCalculator.nutritionScore(updatedPlan)
+            )
+        }
+
         viewModelScope.launch {
             try {
                 val response = RetrofitClient.instance.updateNutritionMealStatus(
@@ -774,15 +994,25 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     UpdateMealStatusRequest(mealName, status)
                 )
                 if (response.isSuccessful) {
+                    val body = response.body()
+                    val mergedPlan = body?.plan ?: nutritionDashboard?.plan
                     nutritionDashboard = nutritionDashboard?.copy(
-                        plan = response.body()?.plan,
-                        nutritionScore = response.body()?.nutritionScore
+                        plan = mergedPlan,
+                        nutritionScore = body?.nutritionScore
+                            ?: NutritionIntakeCalculator.nutritionScore(mergedPlan),
+                        dailyIntake = NutritionIntakeCalculator.resolveIntake(
+                            mergedPlan,
+                            body?.dailyIntake
+                        )
                     )
+                    fetchTraineeDashboard()
                 } else {
                     errorMessage = getErrorMessage(response)
+                    fetchNutritionDashboard()
                 }
             } catch (e: Exception) {
-                errorMessage = "Failed to update meal status"
+                errorMessage = networkError(e)
+                fetchNutritionDashboard()
             }
         }
     }
@@ -804,7 +1034,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = getErrorMessage(response)
                 }
             } catch (e: Exception) {
-                errorMessage = "Weekly calibration failed"
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -819,7 +1049,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.getAIRecommendation("Bearer $token")
                 if (response.isSuccessful) aiRecommendation = response.body()
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to fetch recommendation" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -832,7 +1062,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val response = RetrofitClient.instance.getTraineeComparison("Bearer $token", traineeId, month1, year1, month2, year2, type)
                 if (response.isSuccessful) comparisonResult = response.body()
                 else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Failed to fetch comparison" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
         }
     }
@@ -845,6 +1075,13 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 val finalRequest = if (request.trainingMode == "SELF_GUIDED") calculateAIPriorities(request) else request
                 val response = RetrofitClient.instance.updateProfile("Bearer $token", finalRequest)
                 if (response.isSuccessful) {
+                    response.body()?.let { trainee ->
+                        authResponse = authResponse?.copy(
+                            name = trainee.name,
+                            trainingMode = trainee.trainingMode,
+                            onboardingCompleted = trainee.isOnboarded
+                        )
+                    }
                     fetchTraineeDashboard()
                     if (finalRequest.trainingMode == "SELF_GUIDED" || request.trainingMode == "SELF_GUIDED") {
                         fetchWorkoutDashboard()
@@ -852,8 +1089,18 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     }
                     onSuccess()
                 } else errorMessage = getErrorMessage(response)
-            } catch (e: Exception) { errorMessage = "Profile update failed" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
             finally { isLoading = false }
+        }
+    }
+
+    fun markProgressiveOverloadPopupSeen() {
+        val token = authResponse?.token ?: return
+        viewModelScope.launch {
+            try {
+                RetrofitClient.instance.updateProfile("Bearer $token", UpdateProfileRequest(hasSeenProgressiveOverloadPopup = true))
+                fetchTraineeDashboard()
+            } catch (e: Exception) {}
         }
     }
 
@@ -898,7 +1145,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     generateMealForItem(type, (calories * factor).toInt(), dietType, budget, day)
                 }
                 val supplements = listOf(Supplement("Whey Protein", "1 Scoop", "Post-Workout"), Supplement("Creatine Monohydrate", "5g", "Anytime"), Supplement("Omega 3", "1 Capsule", "With Meals"), Supplement("Multivitamin", "1 Tablet", "With Breakfast"))
-                val updatedDiet = (current.diet ?: DietPlan(0, 0, calories, Macros(trainee.dailyProtein ?: 150, trainee.dailyCarbs ?: 200, trainee.dailyFats ?: 70))).copy(mealPlan = mealPlan, waterTarget = trainee.dailyWater, supplements = supplements)
+                val updatedDiet = (current.diet ?: DietPlan(day = day, bmr = 0, tdee = 0, targetCalories = calories, macros = Macros(trainee.dailyProtein ?: 150, trainee.dailyCarbs ?: 200, trainee.dailyFats ?: 70))).copy(mealPlan = mealPlan, waterTarget = trainee.dailyWater, supplements = supplements)
                 RetrofitClient.instance.updateSelfDiet("Bearer ${authResponse?.token}", UpdateSelfDietRequest(day, updatedDiet))
             }
             fetchTraineeDashboard(); isLoading = false
@@ -920,7 +1167,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
             try {
                 val response = RetrofitClient.instance.getDietByDay("Bearer $token", day)
                 if (response.isSuccessful) traineeDashboard = traineeDashboard?.copy(diet = response.body())
-            } catch (e: Exception) { errorMessage = "Failed to load $day's diet" }
+            } catch (e: Exception) { errorMessage = networkError(e) }
         }
     }
 
@@ -986,7 +1233,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     }
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -1018,7 +1265,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     }
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage
+                errorMessage = networkError(e)
             }
         }
     }
@@ -1045,7 +1292,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = getErrorMessage(response)
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -1068,7 +1315,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     errorMessage = getErrorMessage(response)
                 }
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage
+                errorMessage = networkError(e)
             } finally {
                 isLoading = false
             }
@@ -1087,8 +1334,18 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     onSuccess()
                 }
             } catch (e: Exception) {
-                errorMessage = "Failed to log sleep: ${e.message}"
+                errorMessage = networkError(e)
             }
+        }
+    }
+
+    fun fetchDailyRecipes() {
+        val token = authResponse?.token ?: return
+        viewModelScope.launch {
+            try {
+                val response = RetrofitClient.instance.getDailyRecipes("Bearer $token")
+                if (response.isSuccessful) dailyRecipes = response.body() ?: emptyList()
+            } catch (_: Exception) {}
         }
     }
 
@@ -1101,7 +1358,7 @@ class MainViewModel : ViewModel(), SensorEventListener {
                     sleepAnalytics = response.body()
                 }
             } catch (e: Exception) {
-                errorMessage = "Failed to load sleep data"
+                errorMessage = networkError(e)
             }
         }
     }
