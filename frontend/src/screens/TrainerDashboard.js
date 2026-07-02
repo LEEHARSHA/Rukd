@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, SafeAreaView, Dimensions } from 'react-native';
 import { Users, Activity, Plus, Search, Bell, Settings, TrendingUp, DollarSign } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
 
 const { width } = Dimensions.get('window');
@@ -13,7 +14,7 @@ const TrainerDashboard = ({ navigation }) => {
   useEffect(() => {
     const fetchTrainees = async () => {
       try {
-        const response = await axios.get('http://localhost:5000/api/trainer/trainees', {
+        const response = await axios.get(`${API_URL}/trainer/trainees`, {
           headers: { Authorization: `Bearer ${token}` }
         });
         setTrainees(response.data);

@@ -2,9 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, SafeAreaView, ActivityIndicator } from 'react-native';
 import { ChevronLeft, Flame, Utensils, Clock, RefreshCw, ChefHat, Info } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
-
-const API_URL = 'http://localhost:5000/api';
 
 const DietScreen = ({ navigation }) => {
   const { token, user } = useAuthStore();

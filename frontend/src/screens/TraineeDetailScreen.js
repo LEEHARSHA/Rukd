@@ -2,9 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, SafeAreaView, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { ChevronLeft, Dumbbell, Utensils, Target, Pill, Save, Plus, Trash2 } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
-
-const API_URL = 'http://localhost:5000/api';
 
 const GOALS = ['BULKING', 'CUTTING', 'FAT_LOSS', 'BODY_RECOMPOSITION'];
 

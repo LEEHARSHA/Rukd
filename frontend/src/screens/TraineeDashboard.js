@@ -5,6 +5,7 @@ import {
   LogOut, Pill, CheckCircle2, XCircle, HelpCircle, RefreshCw, Sparkles, Award 
 } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
 
 const { width } = Dimensions.get('window');
@@ -23,8 +24,6 @@ const TraineeDashboard = ({ navigation }) => {
   const [workoutStats, setWorkoutStats] = useState(null);
   const [workoutAnalytics, setWorkoutAnalytics] = useState(null);
   const [loadingWorkout, setLoadingWorkout] = useState(false);
-
-  const API_URL = 'http://localhost:5000/api'; // Replace with IP for physical devices if needed
 
   const handleSwitchToSelfGuided = async () => {
     try {

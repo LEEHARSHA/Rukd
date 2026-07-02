@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, SafeAreaView, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { ChevronLeft, Play, Pause, CheckCircle2, Dumbbell, Clock, ChevronRight, BarChart3, Flame } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -25,8 +26,6 @@ const WorkoutScreen = ({ navigation, route }) => {
   const [timerSeconds, setTimerSeconds] = useState(0);
   const [activeTimerSeconds, setActiveTimerSeconds] = useState(0);
   const countdownRef = useRef(null);
-
-  const API_URL = 'http://localhost:5000/api';
 
   const fetchWorkoutPlan = useCallback(async () => {
     setLoading(true);

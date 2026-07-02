@@ -1,8 +1,7 @@
 import { create } from 'zustand';
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const API_URL = 'http://localhost:5000/api'; // Change to your IP for physical devices
+import API_URL from './api';
 
 const useAuthStore = create((set) => ({
   user: null,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, Alert } from 'react-native';
 import { ChevronLeft, Calendar, User, Ruler, Weight, Target, Clock } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
 
 const CreateTraineeScreen = ({ navigation }) => {
@@ -25,7 +26,7 @@ const CreateTraineeScreen = ({ navigation }) => {
 
     setLoading(true);
     try {
-      const response = await axios.post('http://localhost:5000/api/trainer/trainees', formData, {
+      const response = await axios.post(`${API_URL}/trainer/trainees`, formData, {
         headers: { Authorization: `Bearer ${token}` }
       });
       Alert.alert(
