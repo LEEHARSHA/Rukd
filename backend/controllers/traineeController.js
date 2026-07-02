@@ -1,5 +1,6 @@
 const WorkoutPlan = require('../models/WorkoutPlan');
 const DietPlan = require('../models/DietPlan');
+const CoachAssignment = require('../models/CoachAssignment');
 const ProgressLog = require('../models/ProgressLog');
 const CalorieLog = require('../models/CalorieLog');
 const WaterLog = require('../models/WaterLog');
@@ -105,13 +106,25 @@ exports.updateProfile = async (req, res) => {
         if (injuries !== undefined) trainee.injuries = injuries;
         if (hasSeenProgressiveOverloadPopup !== undefined) trainee.hasSeenProgressiveOverloadPopup = hasSeenProgressiveOverloadPopup;
 
-        // Direct target updates (e.g. from weekly adjustment or manual tweak)
         if (dailyCalories) trainee.dailyCalories = dailyCalories;
         if (dailyProtein) trainee.dailyProtein = dailyProtein;
         if (dailyCarbs) trainee.dailyCarbs = dailyCarbs;
         if (dailyFats) trainee.dailyFats = dailyFats;
         if (dailyWater) trainee.dailyWater = dailyWater;
         if (dailySteps) trainee.dailySteps = dailySteps;
+
+        if (fitnessGoal && trainee.trainer) {
+          try {
+            await CoachAssignment.findOneAndUpdate(
+              { trainee: trainee._id },
+              { coach: trainee.trainer, trainee: trainee._id, goal: fitnessGoal, updatedAt: new Date() },
+              { upsert: true }
+            );
+            console.log(`[GOAL SAVE] Synced goal from profile update for traineeId=${trainee._id} goal=${fitnessGoal}`);
+          } catch (err) {
+            console.error(`[GOAL SAVE ERROR] ${err.message}`);
+          }
+        }
 
         trainee.isOnboarded = true;
 
@@ -209,12 +222,18 @@ exports.getDashboard = async (req, res) => {
     const waterTracker = await getWaterForDashboard(req.user._id, req.user);
     const consumedWater = Math.round(waterTracker.currentLiters * 10) / 10;
 
+    let coachAssignment = null;
+    if (req.user.trainingMode === 'PERSONAL_TRAINING' && req.user.trainer) {
+      coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
+    }
+
     res.json({
       workout,
       diet,
       progress,
       trainee: req.user,
       waterTracker,
+      coachAssignment,
       stats: {
           consumedCalories,
           consumedProtein,

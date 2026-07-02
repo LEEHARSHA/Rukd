@@ -92,13 +92,17 @@ const TrainerDashboard = ({ navigation }) => {
             </View>
         ) : (
             trainees.map((trainee) => (
-                <TouchableOpacity key={trainee._id} className="bg-secondary p-4 rounded-2xl mb-3 flex-row items-center border border-gray-800">
+                <TouchableOpacity
+                  key={trainee._id}
+                  onPress={() => navigation.navigate('TraineeDetail', { traineeId: trainee._id })}
+                  className="bg-secondary p-4 rounded-2xl mb-3 flex-row items-center border border-gray-800"
+                >
                     <View className="w-12 h-12 rounded-full bg-primary/20 items-center justify-center mr-4">
                         <Text className="text-primary font-bold text-lg">{trainee.name.charAt(0)}</Text>
                     </View>
                     <View className="flex-1">
                         <Text className="text-white font-semibold text-lg">{trainee.name}</Text>
-                        <Text className="text-muted text-sm">{trainee.goal} • {trainee.weight}kg</Text>
+                        <Text className="text-muted text-sm">{(trainee.fitnessGoal || 'No goal').replace(/_/g, ' ')} • {trainee.weight || 0}kg</Text>
                     </View>
                     <View className="items-end">
                          <View className={`px-3 py-1 rounded-full ${trainee.isActive ? 'bg-green-900/30' : 'bg-red-900/30'}`}>

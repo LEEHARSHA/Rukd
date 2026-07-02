@@ -14,6 +14,8 @@ import CreateTraineeScreen from '../screens/CreateTraineeScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';
 import WorkoutScreen from '../screens/WorkoutScreen';
 import ExerciseScreen from '../screens/ExerciseScreen';
+import DietScreen from '../screens/DietScreen';
+import TraineeDetailScreen from '../screens/TraineeDetailScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -39,6 +41,7 @@ const AppNavigator = () => {
                   <>
                     <Stack.Screen name="TrainerDashboard" component={TrainerDashboard} />
                     <Stack.Screen name="CreateTrainee" component={CreateTraineeScreen} />
+                    <Stack.Screen name="TraineeDetail" component={TraineeDetailScreen} />
                   </>
                 )}
               </>
@@ -51,6 +54,7 @@ const AppNavigator = () => {
                     <Stack.Screen name="TraineeDashboard" component={TraineeDashboard} />
                     <Stack.Screen name="WorkoutScreen" component={WorkoutScreen} />
                     <Stack.Screen name="ExerciseScreen" component={ExerciseScreen} />
+                    <Stack.Screen name="DietScreen" component={DietScreen} />
                   </>
                 )}
               </>

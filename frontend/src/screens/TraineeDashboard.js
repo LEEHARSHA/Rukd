@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, SafeAreaView, Dimensions, ActivityIndicator, Alert } from 'react-native';
 import { 
   Activity, Flame, Footprints, Droplets, Dumbbell, Utensils, ChevronRight, 
-  LogOut, Lock, CheckCircle2, XCircle, HelpCircle, RefreshCw, Sparkles, Award 
+  LogOut, Pill, CheckCircle2, XCircle, HelpCircle, RefreshCw, Sparkles, Award 
 } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
 import axios from 'axios';
@@ -195,9 +195,15 @@ const TraineeDashboard = ({ navigation }) => {
           <View>
             <Text className="text-muted">Welcome back,</Text>
             <Text className="text-white text-3xl font-bold">{user?.name}</Text>
-            <Text className="text-primary text-xs font-bold uppercase tracking-widest mt-1">
-              Mode: {user?.trainingMode === 'SELF_GUIDED' ? 'AI Self-Guided' : 'Trainer Guided'}
-            </Text>
+            <View className="flex-row items-center mt-1">
+              <Text className="text-primary text-xs font-bold uppercase tracking-widest">
+                {user?.trainingMode === 'SELF_GUIDED' ? 'AI Self-Guided' : 'Trainer Guided'}
+              </Text>
+              <View className="mx-2 w-1 h-1 rounded-full bg-primary" />
+              <Text className="text-[#FFD700] text-xs font-bold uppercase tracking-widest">
+                Goal: {(dashboardData?.coachAssignment?.goal || user?.fitnessGoal || 'Not Set').replace(/_/g, ' ')}
+              </Text>
+            </View>
           </View>
           <TouchableOpacity onPress={logout} className="bg-secondary p-3 rounded-full">
             <LogOut color="#39FF14" size={20} />
@@ -331,26 +337,73 @@ const TraineeDashboard = ({ navigation }) => {
           </View>
         )}
 
-        {/* NUTRITION SECTION */}
+        {/* DIET & SUPPLEMENTS SECTION */}
         {user?.trainingMode === 'PERSONAL_TRAINING' ? (
-          /* Trainer Guided Fallback Card */
-          <View className="bg-secondary p-6 rounded-3xl mb-6 border border-gray-800 items-center justify-center py-10">
-            <Lock color="#39FF14" size={40} opacity={0.8} />
-            <Text className="text-white text-lg font-black text-center mt-4">Nutrition Plan Locked</Text>
-            <Text className="text-muted text-center text-sm mt-2 px-4 mb-4">
-              Your nutrition plan will be provided by your coach.
-            </Text>
-            <TouchableOpacity 
-              onPress={handleSwitchToSelfGuided}
-              className="bg-primary/15 border border-primary/30 p-3.5 rounded-2xl items-center w-full"
+          <View className="mb-10">
+            <TouchableOpacity
+              onPress={() => navigation.navigate('DietScreen')}
+              className="bg-secondary p-5 rounded-3xl mb-6 border border-gray-800"
             >
-              <Text className="text-primary font-bold text-xs uppercase tracking-wider">Try Dynamic AI Coach (Switch Mode)</Text>
+              <View className="flex-row justify-between items-center mb-3">
+                <View className="flex-row items-center">
+                  <Utensils color="#39FF14" size={20} />
+                  <Text className="text-white text-lg font-black ml-2">Diet & Nutrition</Text>
+                </View>
+                <ChevronRight color="white" size={18} />
+              </View>
+              {dashboardData?.coachAssignment?.diet ? (
+                <View className="bg-black/30 p-3 rounded-2xl border border-gray-900">
+                  <View className="flex-row justify-between">
+                    <View className="items-center">
+                      <Text className="text-muted text-[8px] font-bold uppercase">CALORIES</Text>
+                      <Text className="text-white font-bold text-sm">{dashboardData.coachAssignment.diet.calories || 0}</Text>
+                    </View>
+                    <View className="items-center">
+                      <Text className="text-muted text-[8px] font-bold uppercase text-red-400">PROTEIN</Text>
+                      <Text className="text-white font-bold text-sm">{dashboardData.coachAssignment.diet.protein || 0}g</Text>
+                    </View>
+                    <View className="items-center">
+                      <Text className="text-muted text-[8px] font-bold uppercase text-amber-500">CARBS</Text>
+                      <Text className="text-white font-bold text-sm">{dashboardData.coachAssignment.diet.carbs || 0}g</Text>
+                    </View>
+                    <View className="items-center">
+                      <Text className="text-muted text-[8px] font-bold uppercase text-blue-400">FATS</Text>
+                      <Text className="text-white font-bold text-sm">{dashboardData.coachAssignment.diet.fats || 0}g</Text>
+                    </View>
+                  </View>
+                </View>
+              ) : (
+                <Text className="text-muted text-xs">Tap to view diet plan</Text>
+              )}
             </TouchableOpacity>
+
+            {/* Supplements Preview - inside Diet */}
+            {dashboardData?.coachAssignment?.supplements?.length > 0 && (
+              <View className="mb-6">
+                <Text className="text-white text-xl font-black mb-4">Supplements</Text>
+                {dashboardData.coachAssignment.supplements.map((sup, idx) => (
+                  <View key={idx} className="bg-secondary p-4 rounded-3xl mb-3 border border-gray-800">
+                    <View className="flex-row items-center">
+                      <View className="bg-primary/20 p-2 rounded-xl mr-3">
+                        <Pill color="#39FF14" size={18} />
+                      </View>
+                      <View className="flex-1">
+                        <Text className="text-white font-black">{sup.name}</Text>
+                        <Text className="text-muted text-xs">{sup.dosage} • {sup.timing}</Text>
+                      </View>
+                    </View>
+                    {sup.instructions ? (
+                      <Text className="text-white text-xs mt-2 ml-12">{sup.instructions}</Text>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
         ) : (
           /* AI Self-Guided Dynamic Nutrition Dashboard */
           <View className="mb-10">
-            
+
             {/* Target & Score Dashboard Card */}
             <View className="bg-secondary p-5 rounded-3xl mb-6 border border-gray-800">
               <View className="flex-row justify-between items-center mb-4">
@@ -363,7 +416,6 @@ const TraineeDashboard = ({ navigation }) => {
                 </View>
               </View>
 
-              {/* Progress Summary Ring */}
               <View className="flex-row justify-between items-center bg-black/40 p-4 rounded-2xl mb-4 border border-gray-900">
                 <View>
                   <Text className="text-muted text-xs uppercase font-bold tracking-widest">Daily Nutrition Score</Text>
@@ -394,17 +446,16 @@ const TraineeDashboard = ({ navigation }) => {
                 </View>
               </View>
 
-              <View className="flex-row justify-between text-muted text-xs border-t border-gray-800 pt-3">
-                <Text className="text-muted text-xs">Budget preference: <Text className="text-white font-bold">{nutritionData?.budgetType}</Text></Text>
-                <Text className="text-muted text-xs">Steps: <Text className="text-white font-bold">{nutritionData?.stepGoal.toLocaleString()}</Text></Text>
+              <View className="flex-row justify-between border-t border-gray-800 pt-3">
+                <Text className="text-muted text-xs">Budget: <Text className="text-white font-bold">{nutritionData?.budgetType}</Text></Text>
+                <Text className="text-muted text-xs">Steps: <Text className="text-white font-bold">{nutritionData?.stepGoal?.toLocaleString()}</Text></Text>
               </View>
             </View>
 
-            {/* Weekly Calorie Adjust Banner */}
             <View className="bg-secondary/40 p-4 rounded-2xl mb-6 border border-primary/20 flex-row justify-between items-center">
               <View className="flex-1 mr-3">
-                <Text className="text-primary font-bold text-xs uppercase tracking-widest flex-row items-center">
-                  <Sparkles size={12} /> AI Calibration Co-Pilot
+                <Text className="text-primary font-bold text-xs uppercase tracking-widest">
+                  AI Calibration Co-Pilot
                 </Text>
                 <Text className="text-white text-xs font-semibold mt-1">
                   Adjusts calories based on weekly weight logs automatically.
@@ -413,8 +464,8 @@ const TraineeDashboard = ({ navigation }) => {
                   Last Calibrated: {nutritionData?.lastUpdated ? new Date(nutritionData.lastUpdated).toLocaleDateString() : 'Pending first calibration'}
                 </Text>
               </View>
-              <TouchableOpacity 
-                onPress={handleCalibrate} 
+              <TouchableOpacity
+                onPress={handleCalibrate}
                 disabled={calibrating}
                 className="bg-primary px-4 py-3 rounded-xl border border-primary/10 flex-row items-center"
               >
@@ -422,24 +473,22 @@ const TraineeDashboard = ({ navigation }) => {
                   <ActivityIndicator color="black" size="small" />
                 ) : (
                   <>
-                    <RefreshCw color="black" size={14} className="mr-1.5" />
-                    <Text className="text-black font-bold text-xs uppercase tracking-tighter">Calibrate</Text>
+                    <RefreshCw color="black" size={14} />
+                    <Text className="text-black font-bold text-xs uppercase ml-1.5">Calibrate</Text>
                   </>
                 )}
               </TouchableOpacity>
             </View>
 
-            {/* Daily 7-Meal Cards Section */}
             <Text className="text-white text-xl font-black mb-4">Your Custom Daily Portions</Text>
-            
+
             {loadingNutrition ? (
               <ActivityIndicator color="#39FF14" size="large" className="my-8" />
             ) : nutritionData?.mealPlan ? (
               Object.keys(nutritionData.mealPlan).map((mealName) => {
                 const meal = nutritionData.mealPlan[mealName];
                 const status = meal.status || 'Pending';
-                
-                // Format label readability
+
                 const mealLabels = {
                   Breakfast: 'Breakfast',
                   MorningSnack: 'Morning Snack',
@@ -488,15 +537,14 @@ const TraineeDashboard = ({ navigation }) => {
                       </View>
                     </View>
 
-                    {/* Interactive Log Status Buttons */}
                     <View className="flex-row justify-between">
-                      <TouchableOpacity 
+                      <TouchableOpacity
                         onPress={() => handleUpdateMealStatus(mealName, 'Completed')}
                         className={`flex-1 mr-2 p-3 rounded-xl items-center border ${status === 'Completed' ? 'bg-[#39FF14] border-[#39FF14]' : 'bg-transparent border-gray-800'}`}
                       >
                         <Text className={`font-bold text-xs uppercase tracking-tighter ${status === 'Completed' ? 'text-black' : 'text-white'}`}>Completed</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity 
+                      <TouchableOpacity
                         onPress={() => handleUpdateMealStatus(mealName, 'Skipped')}
                         className={`flex-1 p-3 rounded-xl items-center border ${status === 'Skipped' ? 'bg-red-900 border-red-950' : 'bg-transparent border-gray-800'}`}
                       >
@@ -510,31 +558,19 @@ const TraineeDashboard = ({ navigation }) => {
               <Text className="text-muted text-center py-6">Your customized portions will load shortly.</Text>
             )}
 
-            {/* AI Supplement Recommendation horizontal slider */}
+            {/* Supplements inside the nutrition section */}
             <View className="mt-4 mb-10">
               <Text className="text-white text-xl font-black mb-4">Recommended Supplements</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row">
-                {nutritionData?.supplements ? (
-                  nutritionData.supplements.map((item, index) => (
-                    <View key={index} className="bg-secondary p-4 rounded-3xl mr-3 border border-gray-800 w-36">
-                      <View className="w-10 h-10 bg-primary/20 rounded-xl items-center justify-center mb-3">
-                        <Dumbbell color="#39FF14" size={18} />
-                      </View>
-                      <Text className="text-white font-bold text-sm" numberOfLines={2}>{item}</Text>
-                      <Text className="text-muted text-[10px] mt-1 font-bold uppercase tracking-tighter">Daily Recommendation</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {(nutritionData?.supplements || ['Whey Protein', 'Creatine', 'Fish Oil', 'Pre-workout']).map((item, index) => (
+                  <View key={index} className="bg-secondary p-4 rounded-3xl mr-3 border border-gray-800 w-36">
+                    <View className="w-10 h-10 bg-primary/20 rounded-xl items-center justify-center mb-3">
+                      <Dumbbell color="#39FF14" size={18} />
                     </View>
-                  ))
-                ) : (
-                  ['Whey Protein', 'Creatine', 'Fish Oil', 'Pre-workout'].map((item, index) => (
-                    <View key={index} className="bg-secondary p-4 rounded-3xl mr-3 border border-gray-800 w-36">
-                      <View className="w-10 h-10 bg-primary/20 rounded-xl items-center justify-center mb-3">
-                        <Dumbbell color="#39FF14" size={18} />
-                      </View>
-                      <Text className="text-white font-bold text-sm">{item}</Text>
-                      <Text className="text-muted text-[10px] mt-1 font-bold uppercase tracking-tighter">Daily Recommendation</Text>
-                    </View>
-                  ))
-                )}
+                    <Text className="text-white font-bold text-sm" numberOfLines={2}>{typeof item === 'string' ? item : item.name || item}</Text>
+                    <Text className="text-muted text-[10px] mt-1 font-bold uppercase tracking-tighter">Daily Recommendation</Text>
+                  </View>
+                ))}
               </ScrollView>
             </View>
 

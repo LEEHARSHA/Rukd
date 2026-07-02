@@ -30,4 +30,11 @@ router.post('/diet', require('../controllers/trainerController').updateDiet);
 router.post('/generate-workout/:traineeId', require('../controllers/workoutController').generateSmartWorkout);
 router.post('/assign-diet/:traineeId', require('../controllers/dietController').assignDietPlan);
 
+// Assignment management (persistent storage)
+router.get('/assignment/:traineeId', require('../controllers/trainerController').getAssignment);
+router.post('/assignment/goal', require('../controllers/trainerController').updateGoal);
+router.post('/assignment/workout', require('../controllers/trainerController').updateAssignmentWorkout);
+router.post('/assignment/diet', require('../controllers/trainerController').updateAssignmentDiet);
+router.post('/assignment/supplements', require('../controllers/trainerController').updateAssignmentSupplements);
+
 module.exports = router;
