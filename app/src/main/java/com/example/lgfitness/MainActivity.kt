@@ -2453,7 +2453,8 @@ fun WorkoutEditor(trainee: com.example.lgfitness.network.Trainee, viewModel: Mai
                 ?: com.example.lgfitness.network.WorkoutPlan(day, mutableListOf(), "")
         }
         workoutPlan = newPlan
-        android.util.Log.d("WORKOUT_LOADED", "Populated editor with ${viewModel.currentTraineeWorkout.size} plans")
+        android.util.Log.d("COACH_DASHBOARD_LOADED_WORKOUT", "Loaded ${viewModel.currentTraineeWorkout.size} workout plans for ${trainee._id}")
+        android.util.Log.d("COACH_DASHBOARD_LOADED_WORKOUT", "Non-empty days: ${newPlan.count { it.exercises.isNotEmpty() }}")
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

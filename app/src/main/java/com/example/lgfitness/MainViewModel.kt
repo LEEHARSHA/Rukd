@@ -661,21 +661,22 @@ class MainViewModel : ViewModel(), SensorEventListener {
         val token = authResponse?.token ?: return
         viewModelScope.launch {
             isLoading = true
-            currentTraineeWorkout = emptyList() // Clear previous state to avoid UI flicker/incorrect data
-            android.util.Log.d("WORKOUT_LOAD", "Requesting workout for trainee $traineeId")
+            android.util.Log.d("WORKOUT_GET_REQUEST", "Fetching workout for trainee $traineeId")
             try {
                 val response = RetrofitClient.instance.getTraineeWorkout("Bearer $token", traineeId)
                 if (response.isSuccessful) {
                     val body = response.body() ?: emptyList()
                     currentTraineeWorkout = body
-                    android.util.Log.d("WORKOUT_LOADED", "Success: found ${body.size} plans for trainee $traineeId")
+                    android.util.Log.d("WORKOUT_FOUND", "Loaded ${body.size} workout plans for trainee $traineeId")
+                    android.util.Log.d("WORKOUT_RETURNED", "Workout payload: ${body.joinToString { "${it.day}:${it.exercises.size}" }}")
+                    android.util.Log.d("VIEWMODEL_UPDATED", "currentTraineeWorkout size=${currentTraineeWorkout.size}")
                 } else {
                     errorMessage = getErrorMessage(response)
-                    android.util.Log.e("WORKOUT_LOAD", "Error: ${getErrorMessage(response)}")
+                    android.util.Log.e("WORKOUT_GET_ERROR", "Error: ${getErrorMessage(response)}")
                 }
             } catch (e: Exception) { 
                 errorMessage = networkError(e)
-                android.util.Log.e("WORKOUT_LOAD", "Exception: ${e.message}")
+                android.util.Log.e("WORKOUT_GET_EXCEPTION", "Exception: ${e.message}")
             }
             finally { isLoading = false }
         }
@@ -726,16 +727,16 @@ class MainViewModel : ViewModel(), SensorEventListener {
             try {
                 val response = RetrofitClient.instance.updateWorkout("Bearer $token", UpdateWorkoutRequest(traineeId, workoutPlan))
                 if (response.isSuccessful) {
-                    android.util.Log.d("WORKOUT_UPDATED", "Success for trainee $traineeId")
+                    android.util.Log.d("WORKOUT_SAVED", "Workout saved for trainee $traineeId")
                     fetchTraineeWorkout(traineeId) // Refresh local state after save
                     onSuccess()
                 } else {
                     errorMessage = getErrorMessage(response)
-                    android.util.Log.e("WORKOUT_SAVE", "Error: ${getErrorMessage(response)}")
+                    android.util.Log.e("WORKOUT_SAVE_ERROR", "Error: ${getErrorMessage(response)}")
                 }
             } catch (e: Exception) { 
                 errorMessage = networkError(e)
-                android.util.Log.e("WORKOUT_SAVE", "Exception: ${e.message}")
+                android.util.Log.e("WORKOUT_SAVE_EXCEPTION", "Exception: ${e.message}")
             }
             finally { isLoading = false }
         }
