@@ -236,18 +236,26 @@ exports.getTraineeComparison = async (req, res) => {
 exports.updateWorkout = async (req, res) => {
   try {
     const { traineeId, workoutPlan } = req.body;
-    console.log(`[WORKOUT SAVE REQUEST] Received update for traineeId=${traineeId}`);
+    console.log(`[WORKOUT SAVE] Received update for traineeId=${traineeId}`);
 
     if (!traineeId) {
         return res.status(400).json({ message: 'Trainee ID is required' });
     }
 
-    // Remove all existing plans for this trainee to ensure a clean state
+    const normalizedWorkoutPlan = Array.isArray(workoutPlan) ? workoutPlan : [];
+
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      { coach: req.user._id, trainee: traineeId, workoutPlan: normalizedWorkoutPlan, updatedAt: new Date() },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    console.log(`[MONGODB UPDATE] Workout assignment saved for traineeId=${traineeId} assignmentId=${assignment._id}`);
+
     const deleteResult = await WorkoutPlan.deleteMany({ trainee: traineeId });
     console.log(`[MONGODB UPDATE] Deleted ${deleteResult.deletedCount} existing workout plans for traineeId=${traineeId}`);
 
-    if (workoutPlan && workoutPlan.length > 0) {
-      const plans = workoutPlan.map(plan => ({
+    if (normalizedWorkoutPlan.length > 0) {
+      const plans = normalizedWorkoutPlan.map(plan => ({
         ...plan,
         trainee: traineeId,
         trainer: req.user._id
@@ -256,7 +264,7 @@ exports.updateWorkout = async (req, res) => {
       console.log(`[MONGODB INSERT] Successfully inserted ${insertedPlans.length} workout plans for traineeId=${traineeId}`);
     }
 
-    res.json({ message: 'Workout plan updated successfully' });
+    res.json({ message: 'Workout plan updated successfully', assignment });
   } catch (error) {
     console.error(`[WORKOUT SAVE ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
@@ -270,8 +278,14 @@ exports.getTraineeWorkout = async (req, res) => {
     const { traineeId } = req.params;
     console.log(`[WORKOUT LOAD] Requesting workout plans for traineeId=${traineeId}`);
 
+    const assignment = await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId }).lean();
+    if (assignment && Array.isArray(assignment.workoutPlan) && assignment.workoutPlan.length > 0) {
+      console.log(`[WORKOUT LOAD] Loaded workout assignment from CoachAssignment for traineeId=${traineeId}`);
+      return res.json(assignment.workoutPlan);
+    }
+
     const plans = await WorkoutPlan.find({ trainee: traineeId }).lean();
-    console.log(`[WORKOUT RETURNED] Found and returning ${plans.length} plans for traineeId=${traineeId}`);
+    console.log(`[WORKOUT LOAD] Found and returning ${plans.length} plans for traineeId=${traineeId}`);
 
     res.json(plans);
   } catch (error) {
@@ -286,54 +300,74 @@ exports.updateDiet = async (req, res) => {
   try {
     const { traineeId, dietPlan } = req.body;
     const day = dietPlan.day || 'Monday';
-    console.log(`[DIET SAVE] Request received for traineeId=${traineeId} day=${day}`);
+    console.log(`[DIET SAVE] Persisting diet assignment for traineeId=${traineeId} day=${day}`);
 
     const trainee = await Trainee.findById(traineeId);
     if (!trainee) {
         return res.status(404).json({ message: 'Trainee not found' });
     }
 
-    // Auto generate meal plan based on coach assigned macros if mealPlan is empty
     let mealPlan = dietPlan.mealPlan;
     if (!mealPlan || mealPlan.length === 0) {
         console.log(`[DIET SAVE] Auto-generating meal plan for traineeId=${traineeId}`);
         const generated = generateCustomMealPlan(
             dietPlan.targetCalories,
-            dietPlan.macros.protein,
-            dietPlan.macros.carbs,
-            dietPlan.macros.fat,
+            dietPlan.macros?.protein || 0,
+            dietPlan.macros?.carbs || 0,
+            dietPlan.macros?.fat || 0,
             trainee.dietType || 'Non Vegetarian',
             trainee.budgetType || 'Medium Budget'
         );
 
-        // Convert object map to array
         mealPlan = Object.keys(generated).map(type => ({
             type,
             ...generated[type]
         }));
     }
 
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      {
+        coach: req.user._id,
+        trainee: traineeId,
+        diet: {
+          day,
+          calories: dietPlan.targetCalories || 0,
+          protein: dietPlan.macros?.protein || 0,
+          carbs: dietPlan.macros?.carbs || 0,
+          fats: dietPlan.macros?.fat || 0,
+          coachNotes: dietPlan.notes || '',
+          notes: dietPlan.notes || '',
+          mealPlan,
+          lastUpdated: new Date()
+        },
+        updatedAt: new Date()
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
     const diet = await DietPlan.findOneAndUpdate(
       { trainee: traineeId, day: day },
       {
         ...dietPlan,
+        day,
         mealPlan,
+        notes: dietPlan.notes || '',
         trainer: req.user._id,
         trainee: traineeId
       },
       { upsert: true, new: true }
     );
 
-    // Also update trainee's daily targets for dashboard consistency
     trainee.dailyCalories = dietPlan.targetCalories;
-    trainee.dailyProtein = dietPlan.macros.protein;
-    trainee.dailyCarbs = dietPlan.macros.carbs;
-    trainee.dailyFats = dietPlan.macros.fat;
+    trainee.dailyProtein = dietPlan.macros?.protein || 0;
+    trainee.dailyCarbs = dietPlan.macros?.carbs || 0;
+    trainee.dailyFats = dietPlan.macros?.fat || 0;
     await trainee.save();
 
-    console.log(`[MONGODB UPDATE] Diet plan saved/updated for traineeId=${traineeId} day=${day}`);
+    console.log(`[MONGODB UPDATE] Diet assignment saved for traineeId=${traineeId} day=${day} assignmentId=${assignment._id}`);
 
-    res.json({ message: 'Diet plan updated successfully', diet });
+    res.json({ message: 'Diet plan updated successfully', diet, assignment });
   } catch (error) {
     console.error(`[DIET SAVE ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
@@ -346,13 +380,31 @@ exports.getTraineeDietByDay = async (req, res) => {
   try {
     const { traineeId, day } = req.params;
     console.log(`[DIET LOAD] Fetching diet for traineeId=${traineeId} day=${day}`);
-    const diet = await DietPlan.findOne({ trainee: traineeId, day });
+
+    let diet = await DietPlan.findOne({ trainee: traineeId, day }).lean();
     if (diet) {
         console.log(`[DIET LOAD] Found diet for traineeId=${traineeId} day=${day}`);
-    } else {
-        console.log(`[DIET LOAD] No diet found for traineeId=${traineeId} day=${day}`);
+        return res.json(diet);
     }
-    res.json(diet || { day, mealPlan: [], supplements: [], targetCalories: 0, macros: { protein: 0, carbs: 0, fat: 0 } });
+
+    const assignment = await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId }).lean();
+    if (assignment && assignment.diet) {
+        console.log(`[DIET LOAD] Loaded diet assignment from CoachAssignment for traineeId=${traineeId} day=${day}`);
+        return res.json({
+            day,
+            bmr: 0,
+            tdee: 0,
+            targetCalories: assignment.diet.calories || 0,
+            macros: { protein: assignment.diet.protein || 0, carbs: assignment.diet.carbs || 0, fat: assignment.diet.fats || 0 },
+            mealPlan: assignment.diet.mealPlan || [],
+            supplements: [],
+            notes: assignment.diet.notes || assignment.diet.coachNotes || '',
+            createdAt: assignment.diet.lastUpdated
+        });
+    }
+
+    console.log(`[DIET LOAD] No diet found for traineeId=${traineeId} day=${day}`);
+    res.json({ day, mealPlan: [], supplements: [], targetCalories: 0, macros: { protein: 0, carbs: 0, fat: 0 } });
   } catch (error) {
     console.error(`[DIET LOAD ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
@@ -486,19 +538,25 @@ exports.updateGoal = async (req, res) => {
 exports.updateAssignmentWorkout = async (req, res) => {
   try {
     const { traineeId, workoutPlan } = req.body;
-    console.log(`[WORKOUT SAVE REQUEST] Received update for traineeId=${traineeId}`);
+    console.log(`[WORKOUT SAVE] Assignment update received for traineeId=${traineeId}`);
 
     if (!traineeId) {
       return res.status(400).json({ message: 'Trainee ID is required' });
     }
 
+    const normalizedWorkoutPlan = Array.isArray(workoutPlan) ? workoutPlan : [];
     const assignment = await CoachAssignment.findOneAndUpdate(
       { coach: req.user._id, trainee: traineeId },
-      { coach: req.user._id, trainee: traineeId, workoutPlan, updatedAt: new Date() },
-      { upsert: true, new: true }
+      { coach: req.user._id, trainee: traineeId, workoutPlan: normalizedWorkoutPlan, updatedAt: new Date() },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    console.log(`[MONGODB UPDATE] Workout plan saved/updated for traineeId=${traineeId}`);
+    await WorkoutPlan.deleteMany({ trainee: traineeId });
+    if (normalizedWorkoutPlan.length > 0) {
+      await WorkoutPlan.insertMany(normalizedWorkoutPlan.map(plan => ({ ...plan, trainee: traineeId, trainer: req.user._id })));
+    }
+
+    console.log(`[MONGODB UPDATE] Workout assignment persisted for traineeId=${traineeId}`);
 
     res.json({ message: 'Workout plan updated successfully', assignment });
   } catch (error) {
@@ -512,10 +570,25 @@ exports.updateAssignmentWorkout = async (req, res) => {
 exports.updateAssignmentDiet = async (req, res) => {
   try {
     const { traineeId, diet } = req.body;
-    console.log(`[DIET SAVE] Received for traineeId=${traineeId}`);
+    console.log(`[DIET SAVE] Assignment update received for traineeId=${traineeId}`);
 
     if (!traineeId || !diet) {
       return res.status(400).json({ message: 'traineeId and diet are required' });
+    }
+
+    const day = diet.day || 'Monday';
+    let mealPlan = diet.mealPlan;
+    if (!mealPlan || mealPlan.length === 0) {
+      console.log(`[DIET SAVE] Auto-generating meal plan for assignment traineeId=${traineeId}`);
+      const generated = generateCustomMealPlan(
+        diet.calories || diet.targetCalories || 0,
+        diet.protein || diet.macros?.protein || 0,
+        diet.carbs || diet.macros?.carbs || 0,
+        diet.fats || diet.macros?.fat || 0,
+        trainee?.dietType || 'Non Vegetarian',
+        trainee?.budgetType || 'Medium Budget'
+      );
+      mealPlan = Object.keys(generated).map(type => ({ type, ...generated[type] }));
     }
 
     const assignment = await CoachAssignment.findOneAndUpdate(
@@ -524,25 +597,46 @@ exports.updateAssignmentDiet = async (req, res) => {
         coach: req.user._id,
         trainee: traineeId,
         diet: {
-          calories: diet.calories || 0,
-          protein: diet.protein || 0,
-          carbs: diet.carbs || 0,
-          fats: diet.fats || 0,
-          coachNotes: diet.coachNotes || '',
+          day,
+          calories: diet.calories || diet.targetCalories || 0,
+          protein: diet.protein || diet.macros?.protein || 0,
+          carbs: diet.carbs || diet.macros?.carbs || 0,
+          fats: diet.fats || diet.macros?.fat || 0,
+          coachNotes: diet.coachNotes || diet.notes || '',
+          notes: diet.notes || diet.coachNotes || '',
+          mealPlan,
           lastUpdated: new Date()
         },
         updatedAt: new Date()
       },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    await DietPlan.findOneAndUpdate(
+      { trainee: traineeId, day },
+      {
+        trainee: traineeId,
+        trainer: req.user._id,
+        day,
+        targetCalories: diet.calories || diet.targetCalories || 0,
+        macros: {
+          protein: diet.protein || diet.macros?.protein || 0,
+          carbs: diet.carbs || diet.macros?.carbs || 0,
+          fat: diet.fats || diet.macros?.fat || 0
+        },
+        mealPlan: diet.mealPlan || [],
+        notes: diet.notes || diet.coachNotes || '',
+        supplements: diet.supplements || []
+      },
       { upsert: true, new: true }
     );
     await Trainee.findByIdAndUpdate(traineeId, {
-      dailyCalories: diet.calories || 0,
-      dailyProtein: diet.protein || 0,
-      dailyCarbs: diet.carbs || 0,
-      dailyFats: diet.fats || 0
+      dailyCalories: diet.calories || diet.targetCalories || 0,
+      dailyProtein: diet.protein || diet.macros?.protein || 0,
+      dailyCarbs: diet.carbs || diet.macros?.carbs || 0,
+      dailyFats: diet.fats || diet.macros?.fat || 0
     });
 
-    console.log(`[MONGODB UPDATE] Diet saved for traineeId=${traineeId}`);
+    console.log(`[MONGODB UPDATE] Diet assignment persisted for traineeId=${traineeId}`);
 
     res.json({ message: 'Diet updated successfully', assignment });
   } catch (error) {

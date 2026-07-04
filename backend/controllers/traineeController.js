@@ -169,6 +169,24 @@ exports.getDashboard = async (req, res) => {
 
     const workout = await WorkoutPlan.find({ trainee: req.user._id });
     let diet = await DietPlan.findOne({ trainee: req.user._id, day: dayName });
+    if (!diet) {
+      const coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
+      if (coachAssignment && coachAssignment.diet) {
+        console.log(`[DIET LOAD] Using coach assignment diet for trainee ${req.user._id} day ${dayName}`);
+        diet = {
+          day: dayName,
+          targetCalories: coachAssignment.diet.calories || 0,
+          macros: {
+            protein: coachAssignment.diet.protein || 0,
+            carbs: coachAssignment.diet.carbs || 0,
+            fat: coachAssignment.diet.fats || 0
+          },
+          mealPlan: coachAssignment.diet.mealPlan || [],
+          supplements: [],
+          notes: coachAssignment.diet.notes || coachAssignment.diet.coachNotes || ''
+        };
+      }
+    }
 
     // AUTO DIET GENERATION FOR PERSONAL TRAINING
     if (!diet && req.user.trainingMode === 'PERSONAL_TRAINING' && req.user.dailyCalories > 0) {
@@ -402,7 +420,24 @@ exports.updateSelfDiet = async (req, res) => {
 exports.getDietByDay = async (req, res) => {
     try {
         const { day } = req.params;
-        const diet = await DietPlan.findOne({ trainee: req.user._id, day });
+        let diet = await DietPlan.findOne({ trainee: req.user._id, day });
+        if (!diet) {
+            const coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
+            if (coachAssignment && coachAssignment.diet) {
+                diet = {
+                    day,
+                    targetCalories: coachAssignment.diet.calories || 0,
+                    macros: {
+                        protein: coachAssignment.diet.protein || 0,
+                        carbs: coachAssignment.diet.carbs || 0,
+                        fat: coachAssignment.diet.fats || 0
+                    },
+                    mealPlan: coachAssignment.diet.mealPlan || [],
+                    supplements: [],
+                    notes: coachAssignment.diet.notes || coachAssignment.diet.coachNotes || ''
+                };
+            }
+        }
         res.json(diet);
     } catch (error) {
         res.status(500).json({ message: error.message });

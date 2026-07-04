@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, SafeAreaView, ActivityIndicator, Alert } from 'react-native';
 import { ChevronLeft, ChevronRight, User, Ruler, Weight, Target, Apple, DollarSign, Activity as ActivityIcon, Dumbbell } from 'lucide-react-native';
 import useAuthStore from '../store/useAuthStore';
+import API_URL from '../store/api';
 import axios from 'axios';
 
 const OnboardingScreen = ({ navigation }) => {
@@ -23,7 +24,7 @@ const OnboardingScreen = ({ navigation }) => {
     injuries: ''
   });
 
-  const API_URL = 'http://localhost:5000/api'; // Replace with IP for physical devices if needed
+  // API_URL imported from ../store/api
 
   const handleNext = () => {
     if (step === 1) {

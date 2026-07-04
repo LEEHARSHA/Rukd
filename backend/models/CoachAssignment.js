@@ -27,11 +27,23 @@ const CoachAssignmentSchema = new mongoose.Schema({
     notes: { type: String }
   }],
   diet: {
+    day: { type: String, default: 'Monday' },
     calories: { type: Number, default: 0 },
     protein: { type: Number, default: 0 },
     carbs: { type: Number, default: 0 },
     fats: { type: Number, default: 0 },
     coachNotes: { type: String, default: '' },
+    notes: { type: String, default: '' },
+    mealPlan: [{
+      type: { type: String },
+      foodName: { type: String },
+      quantity: { type: String },
+      calories: { type: Number },
+      protein: { type: Number },
+      carbs: { type: Number },
+      fats: { type: Number },
+      status: { type: String, default: 'Pending' }
+    }],
     lastUpdated: { type: Date }
   },
   supplements: [SupplementAssignmentSchema],
