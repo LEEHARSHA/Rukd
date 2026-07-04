@@ -1,5 +1,6 @@
 const WorkoutPlan = require('../models/WorkoutPlan');
 const DietPlan = require('../models/DietPlan');
+const CoachAssignment = require('../models/CoachAssignment');
 const ProgressLog = require('../models/ProgressLog');
 const CalorieLog = require('../models/CalorieLog');
 const WaterLog = require('../models/WaterLog');
@@ -53,6 +54,9 @@ const calculateAITargets = (trainee) => {
     } else if (fitnessGoal === 'BODY_RECOMPOSITION') {
         calories -= 150; // Maintenance - 100-200
         stepGoal = 9000;
+    } else if (fitnessGoal === 'ATHLETE_TRAINING') {
+        calories += 200;
+        stepGoal = 12000;
     }
 
     // 4. Macro Calculator
@@ -78,7 +82,8 @@ exports.updateProfile = async (req, res) => {
             name, phone, trainingMode, fitnessGoal, gender, age,
             height, weight, activityLevel, dietType, budgetType,
             experienceLevel, trainingDays, equipmentType, injuries,
-            dailyCalories, dailyProtein, dailyCarbs, dailyFats, dailyWater, dailySteps
+            dailyCalories, dailyProtein, dailyCarbs, dailyFats, dailyWater, dailySteps,
+            hasSeenProgressiveOverloadPopup
         } = req.body;
 
         const trainee = await Trainee.findById(req.user._id);
@@ -99,14 +104,27 @@ exports.updateProfile = async (req, res) => {
         if (trainingDays) trainee.trainingDays = parseInt(trainingDays) || trainingDays;
         if (equipmentType) trainee.equipmentType = equipmentType;
         if (injuries !== undefined) trainee.injuries = injuries;
+        if (hasSeenProgressiveOverloadPopup !== undefined) trainee.hasSeenProgressiveOverloadPopup = hasSeenProgressiveOverloadPopup;
 
-        // Direct target updates (e.g. from weekly adjustment or manual tweak)
         if (dailyCalories) trainee.dailyCalories = dailyCalories;
         if (dailyProtein) trainee.dailyProtein = dailyProtein;
         if (dailyCarbs) trainee.dailyCarbs = dailyCarbs;
         if (dailyFats) trainee.dailyFats = dailyFats;
         if (dailyWater) trainee.dailyWater = dailyWater;
         if (dailySteps) trainee.dailySteps = dailySteps;
+
+        if (fitnessGoal && trainee.trainer) {
+          try {
+            await CoachAssignment.findOneAndUpdate(
+              { trainee: trainee._id },
+              { coach: trainee.trainer, trainee: trainee._id, goal: fitnessGoal, updatedAt: new Date() },
+              { upsert: true }
+            );
+            console.log(`[GOAL SAVE] Synced goal from profile update for traineeId=${trainee._id} goal=${fitnessGoal}`);
+          } catch (err) {
+            console.error(`[GOAL SAVE ERROR] ${err.message}`);
+          }
+        }
 
         trainee.isOnboarded = true;
 
@@ -150,7 +168,64 @@ exports.getDashboard = async (req, res) => {
     const dayName = days[new Date().getDay()];
 
     const workout = await WorkoutPlan.find({ trainee: req.user._id });
-    const diet = await DietPlan.findOne({ trainee: req.user._id, day: dayName });
+    let diet = await DietPlan.findOne({ trainee: req.user._id, day: dayName });
+    if (!diet) {
+      const coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
+      if (coachAssignment && coachAssignment.diet) {
+        console.log(`[DIET LOAD] Using coach assignment diet for trainee ${req.user._id} day ${dayName}`);
+        diet = {
+          day: dayName,
+          targetCalories: coachAssignment.diet.calories || 0,
+          macros: {
+            protein: coachAssignment.diet.protein || 0,
+            carbs: coachAssignment.diet.carbs || 0,
+            fat: coachAssignment.diet.fats || 0
+          },
+          mealPlan: coachAssignment.diet.mealPlan || [],
+          supplements: [],
+          notes: coachAssignment.diet.notes || coachAssignment.diet.coachNotes || ''
+        };
+      }
+    }
+
+    // AUTO DIET GENERATION FOR PERSONAL TRAINING
+    if (!diet && req.user.trainingMode === 'PERSONAL_TRAINING' && req.user.dailyCalories > 0) {
+        console.log(`[DIET LOAD] Today's diet empty for trainee ${req.user._id}. Auto-generating from coach targets.`);
+        const { generateCustomMealPlan } = require('./nutritionController');
+
+        const generated = generateCustomMealPlan(
+            req.user.dailyCalories,
+            req.user.dailyProtein,
+            req.user.dailyCarbs,
+            req.user.dailyFats,
+            req.user.dietType || 'Non Vegetarian',
+            req.user.budgetType || 'Medium Budget',
+            dayName
+        );
+
+        const mealPlan = Object.keys(generated).map(type => ({
+            type,
+            ...generated[type]
+        }));
+
+        diet = await DietPlan.create({
+            trainee: req.user._id,
+            trainer: req.user.trainer,
+            day: dayName,
+            targetCalories: req.user.dailyCalories,
+            macros: {
+                protein: req.user.dailyProtein,
+                carbs: req.user.dailyCarbs,
+                fat: req.user.dailyFats
+            },
+            mealPlan,
+            waterTarget: req.user.dailyWater
+        });
+        console.log(`[MONGODB UPDATE] Auto-generated and saved diet for trainee ${req.user._id} day ${dayName}`);
+    } else if (diet) {
+        console.log(`[DIET LOAD] Found existing diet for trainee ${req.user._id} day ${dayName}`);
+    }
+
     const progress = await ProgressLog.findOne({ trainee: req.user._id }).sort({ date: -1 });
 
     // Additional data for Self-Guided
@@ -165,12 +240,18 @@ exports.getDashboard = async (req, res) => {
     const waterTracker = await getWaterForDashboard(req.user._id, req.user);
     const consumedWater = Math.round(waterTracker.currentLiters * 10) / 10;
 
+    let coachAssignment = null;
+    if (req.user.trainingMode === 'PERSONAL_TRAINING' && req.user.trainer) {
+      coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
+    }
+
     res.json({
       workout,
       diet,
       progress,
       trainee: req.user,
       waterTracker,
+      coachAssignment,
       stats: {
           consumedCalories,
           consumedProtein,
@@ -339,7 +420,24 @@ exports.updateSelfDiet = async (req, res) => {
 exports.getDietByDay = async (req, res) => {
     try {
         const { day } = req.params;
-        const diet = await DietPlan.findOne({ trainee: req.user._id, day });
+        let diet = await DietPlan.findOne({ trainee: req.user._id, day });
+        if (!diet) {
+            const coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
+            if (coachAssignment && coachAssignment.diet) {
+                diet = {
+                    day,
+                    targetCalories: coachAssignment.diet.calories || 0,
+                    macros: {
+                        protein: coachAssignment.diet.protein || 0,
+                        carbs: coachAssignment.diet.carbs || 0,
+                        fat: coachAssignment.diet.fats || 0
+                    },
+                    mealPlan: coachAssignment.diet.mealPlan || [],
+                    supplements: [],
+                    notes: coachAssignment.diet.notes || coachAssignment.diet.coachNotes || ''
+                };
+            }
+        }
         res.json(diet);
     } catch (error) {
         res.status(500).json({ message: error.message });

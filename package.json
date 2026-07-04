@@ -1,7 +1,7 @@
 {
-  "name": "lg-fitness-backend",
+  "name": "anup-fitness-backend",
   "version": "1.0.0",
-  "description": "Backend for LG Fitness / RUKD Fitness Coach",
+  "description": "Backend for Anup Fitness Coach",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

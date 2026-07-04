@@ -13,7 +13,141 @@ const generateToken = (id) => {
   });
 };
 
-// @desc    Google Login (Verify Email in DB)
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const findUserByEmail = async (email) => {
+  const pattern = new RegExp(`^${escapeRegex(email)}$`, 'i');
+  let user = await Trainer.findOne({ email: pattern });
+  if (user) return { user, role: (user.role || 'trainer').toLowerCase() };
+  user = await Trainee.findOne({ email: pattern });
+  if (user) return { user, role: (user.role || 'trainee').toLowerCase() };
+  return { user: null, role: null };
+};
+
+const buildAuthPayload = (user, role) => {
+  const resolvedRole = (user.role || role || 'trainee').toLowerCase();
+  const isTrainee = resolvedRole === 'trainee';
+  return {
+    _id: user._id.toString(),
+    name: user.name,
+    email: user.email,
+    role: resolvedRole,
+    token: generateToken(user._id),
+    status: user.status,
+    onboardingCompleted: isTrainee ? !!user.isOnboarded : true,
+    trainingMode: isTrainee ? user.trainingMode ?? null : null,
+    fitnessGoal: isTrainee ? user.fitnessGoal ?? null : null,
+  };
+};
+
+const createGoogleTrainee = async ({ name, email, googleUid, picture }) => {
+  const code = `GOOGLE-${Math.random().toString(36).toUpperCase().slice(-6)}`;
+  return Trainee.create({
+    name,
+    email,
+    password: Math.random().toString(36).slice(-8),
+    googleUid,
+    profileImageUrl: picture || null,
+    authorizationCode: code,
+    status: 'Active',
+    role: 'trainee',
+    isOnboarded: false,
+    isActive: true,
+    // trainingMode & fitnessGoal unset — chosen during onboarding
+  });
+};
+
+const createGoogleTrainer = async ({ name, email, googleUid, picture }) => {
+  return Trainer.create({
+    name,
+    email,
+    password: Math.random().toString(36).slice(-8),
+    phone: 'N/A',
+    gymName: 'N/A',
+    gymAddress: 'N/A',
+    experience: 0,
+    googleUid,
+    profilePhoto: picture || null,
+    status: 'Pending',
+    role: 'trainer',
+  });
+};
+
+// @desc    Production Google Sign-In (verify ID token, find or auto-create user)
+// @route   POST /api/auth/google
+exports.googleSignIn = async (req, res) => {
+  const { idToken, role: requestedRole } = req.body;
+
+  if (!idToken || typeof idToken !== 'string') {
+    console.log('GOOGLE_LOGIN_FAILED');
+    console.log('GOOGLE_LOGIN_FAILED: missing idToken');
+    return res.status(400).json({ message: 'Google ID token is required' });
+  }
+
+  try {
+    console.log('GOOGLE_AUTH_API_CALLED');
+
+    const ticket = await client.verifyIdToken({
+      idToken,
+      audience: googleClientId,
+    });
+
+    const payload = ticket.getPayload();
+    const email = payload?.email?.trim().toLowerCase();
+    const name = payload?.name || 'Anup Fitness User';
+    const picture = payload?.picture || null;
+    const googleUid = payload?.sub;
+
+    if (!email) {
+      console.log('GOOGLE_LOGIN_FAILED');
+      return res.status(400).json({ message: 'Google account has no email address' });
+    }
+
+    console.log('GOOGLE_ID_TOKEN_RECEIVED');
+    console.log(`GOOGLE_ID_TOKEN_RECEIVED email=${email} uid=${googleUid}`);
+
+    let { user, role } = await findUserByEmail(email);
+
+    if (user) {
+      console.log('GOOGLE_USER_FOUND');
+      console.log(`GOOGLE_USER_FOUND email=${email} role=${role}`);
+      if (googleUid) {
+        if (role === 'trainee' && !user.googleUid) user.googleUid = googleUid;
+        if (role === 'trainer' && !user.googleUid) user.googleUid = googleUid;
+        if (picture) {
+          if (role === 'trainee' && !user.profileImageUrl) user.profileImageUrl = picture;
+          if (role === 'trainer' && !user.profilePhoto) user.profilePhoto = picture;
+        }
+        await user.save();
+      }
+    } else {
+      const wantTrainer = requestedRole === 'trainer';
+      if (wantTrainer) {
+        user = await createGoogleTrainer({ name, email, googleUid, picture });
+        role = 'trainer';
+      } else {
+        user = await createGoogleTrainee({ name, email, googleUid, picture });
+        role = 'trainee';
+      }
+      console.log('GOOGLE_USER_CREATED');
+      console.log(`GOOGLE_USER_CREATED email=${email} role=${role}`);
+    }
+
+    const authPayload = buildAuthPayload(user, role);
+    console.log('GOOGLE_LOGIN_SUCCESS');
+    console.log(`GOOGLE_LOGIN_SUCCESS email=${email} role=${authPayload.role}`);
+    return res.json(authPayload);
+  } catch (error) {
+    console.log('GOOGLE_LOGIN_FAILED');
+    console.error('GOOGLE_LOGIN_FAILED:', error.message);
+    if (error.message?.includes('Token used too late') || error.message?.includes('Invalid token')) {
+      return res.status(401).json({ message: 'Invalid or expired Google token. Please try again.' });
+    }
+    return res.status(500).json({ message: 'Google sign-in failed. Please try again.' });
+  }
+};
+
+// @desc    Google Login by email (legacy / fallback)
 // @route   POST /api/auth/google-login
 exports.googleLogin = async (req, res) => {
   const rawEmail = req.body?.email;
@@ -21,187 +155,86 @@ exports.googleLogin = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Email is required' });
   }
   const email = rawEmail.trim().toLowerCase();
+  const { googleUid, name } = req.body;
 
   try {
-    let user = await Trainer.findOne({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
-    let role = 'trainer';
+    console.log('GOOGLE_AUTH_API_CALLED');
+    let { user, role } = await findUserByEmail(email);
 
     if (!user) {
-      user = await Trainee.findOne({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
-      role = 'trainee';
-    }
-
-    if (user) {
-      const resolvedRole = (user.role || role).toLowerCase();
-      const isTrainee = resolvedRole === 'trainee';
-      console.log(`DATABASE_USER_FOUND: ${email} role=${resolvedRole}`);
-
-      return res.json({
-        success: true,
-        role: resolvedRole,
-        token: generateToken(user._id),
-        user: {
-          _id: user._id.toString(),
-          name: user.name,
-          email: user.email,
-          role: resolvedRole,
-          status: user.status,
-          onboardingCompleted: isTrainee ? !!user.isOnboarded : true,
-          trainingMode: isTrainee ? user.trainingMode : null
-        }
+      user = await createGoogleTrainee({
+        name: name || 'Anup Fitness User',
+        email,
+        googleUid: googleUid || null,
+        picture: null,
       });
+      role = 'trainee';
+      console.log('GOOGLE_USER_CREATED');
+      console.log(`GOOGLE_USER_CREATED (fallback) email=${email}`);
+    } else {
+      console.log('GOOGLE_USER_FOUND');
+      console.log(`GOOGLE_USER_FOUND (fallback) email=${email}`);
     }
 
-    console.log(`DATABASE_USER_NOT_FOUND: ${email}`);
-    return res.status(200).json({
-      success: false,
-      message: 'User not registered'
+    const authPayload = buildAuthPayload(user, role);
+    console.log('GOOGLE_LOGIN_SUCCESS');
+    return res.json({
+      success: true,
+      role: authPayload.role,
+      token: authPayload.token,
+      user: {
+        _id: authPayload._id,
+        name: authPayload.name,
+        email: authPayload.email,
+        role: authPayload.role,
+        status: authPayload.status,
+        onboardingCompleted: authPayload.onboardingCompleted,
+        trainingMode: authPayload.trainingMode,
+      },
     });
   } catch (error) {
+    console.log('GOOGLE_LOGIN_FAILED');
     console.error('Google Login Backend Error:', error);
     res.status(500).json({ success: false, message: 'Server error during database check' });
   }
 };
 
-// @desc    Auto-register from Google
+// @desc    Auto-register from Google (legacy — prefer POST /api/auth/google)
 // @route   POST /api/auth/google-register
 exports.googleRegister = async (req, res) => {
-    const { email, name, googleUid, role } = req.body;
-
-    try {
-        let user;
-        if (role === 'trainer') {
-            user = await Trainer.create({
-                name,
-                email,
-                password: Math.random().toString(36).slice(-8),
-                phone: 'N/A',
-                gymName: 'N/A',
-                gymAddress: 'N/A',
-                experience: 0,
-                status: 'Pending',
-                role: 'trainer'
-            });
-        } else {
-            user = await Trainee.create({
-                name,
-                email,
-                password: Math.random().toString(36).slice(-8),
-                dob: new Date('2000-01-01'),
-                gender: 'Other',
-                height: 0,
-                weight: 0,
-                fitnessGoal: 'FAT_LOSS',
-                trainer: '000000000000000000000000',
-                authorizationCode: `GOOGLE-${Math.random().toString(36).toUpperCase().slice(-6)}`,
-                status: 'Active', // Auto-registered trainees should be active
-                role: 'trainee',
-                isOnboarded: false,
-                trainingMode: 'SELF_GUIDED'
-            });
-        }
-
-        const resolvedRole = (user.role || role).toLowerCase();
-        const isTrainee = resolvedRole === 'trainee';
-
-        res.status(201).json({
-            success: true,
-            role: resolvedRole,
-            token: generateToken(user._id),
-            user: {
-                _id: user._id.toString(),
-                name: user.name,
-                email: user.email,
-                role: resolvedRole,
-                status: user.status,
-                onboardingCompleted: isTrainee ? !!user.isOnboarded : true,
-                trainingMode: isTrainee ? user.trainingMode : null
-            }
-        });
-    } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// @desc    Google Sign In
-// @route   POST /api/auth/google
-exports.googleSignIn = async (req, res) => {
-  const { idToken, role: requestedRole } = req.body;
+  const { email, name, googleUid, role } = req.body;
 
   try {
-    const ticket = await client.verifyIdToken({
-      idToken,
-      audience: googleClientId,
-    });
+    const normalizedEmail = email?.trim().toLowerCase();
+    let { user, role: existingRole } = await findUserByEmail(normalizedEmail);
 
-    const { email, name, picture } = ticket.getPayload();
-
-    // 1. Check if user is a Trainer
-    let user = await Trainer.findOne({ email });
-    let role = 'trainer';
-
-    // 2. If not a Trainer, check if user is a Trainee
     if (!user) {
-      user = await Trainee.findOne({ email });
-      role = 'trainee';
-    }
-
-    // 3. If user doesn't exist, create a new one based on the requested role
-    if (!user) {
-      console.log(`Creating new user with email: ${email} and role: ${requestedRole || 'trainee'}`);
-
-      if (requestedRole === 'trainer') {
-        user = await Trainer.create({
-          name: name,
-          email: email,
-          password: Math.random().toString(36).slice(-8), // Dummy password for Google users
-          phone: 'N/A',
-          gymName: 'N/A',
-          gymAddress: 'N/A',
-          experience: 0,
-          status: 'Pending', // Force upload of ID
-          role: 'trainer'
-        });
-        role = 'trainer';
+      if (role === 'trainer') {
+        user = await createGoogleTrainer({ name, email: normalizedEmail, googleUid, picture: null });
+        existingRole = 'trainer';
       } else {
-        // Default to Trainee if role is trainee or not specified
-        // Note: Trainee model requires a trainer and dob, height, weight etc.
-        // We might need a special "Quick Signup" status or allow nulls if possible.
-        // For now, let's try to provide minimal defaults that satisfy the schema.
-        user = await Trainee.create({
-          name: name,
-          email: email,
-          password: Math.random().toString(36).slice(-8),
-          dob: new Date('2000-01-01'),
-          gender: 'Other',
-          height: 0,
-          weight: 0,
-          fitnessGoal: 'FAT_LOSS',
-          trainer: '000000000000000000000000', // Dummy ID or we need a way to link later
-          authorizationCode: `GOOGLE-${Math.random().toString(36).toUpperCase().slice(-6)}`,
-          status: 'Pending',
-          role: 'trainee'
-        });
-        role = 'trainee';
+        user = await createGoogleTrainee({ name, email: normalizedEmail, googleUid, picture: null });
+        existingRole = 'trainee';
       }
     }
 
-    if (user) {
-      // User found or created, return token
-      res.json({
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        status: user.status,
-        role: user.role || role,
-        onboardingCompleted: user.role === 'trainee' ? user.isOnboarded : true,
-        trainingMode: user.role === 'trainee' ? user.trainingMode : null,
-        token: generateToken(user._id),
-      });
-    }
+    const authPayload = buildAuthPayload(user, existingRole);
+    res.status(201).json({
+      success: true,
+      role: authPayload.role,
+      token: authPayload.token,
+      user: {
+        _id: authPayload._id,
+        name: authPayload.name,
+        email: authPayload.email,
+        role: authPayload.role,
+        status: authPayload.status,
+        onboardingCompleted: authPayload.onboardingCompleted,
+        trainingMode: authPayload.trainingMode,
+      },
+    });
   } catch (error) {
-    console.error('Google Sign-In Error:', error);
-    res.status(400).json({ message: 'Google sign-in failed' });
+    res.status(500).json({ success: false, message: error.message });
   }
 };
 
@@ -223,170 +256,108 @@ exports.registerTrainer = async (req, res) => {
       phone,
       gymName,
       gymAddress,
-      experience
+      experience: parseInt(experience, 10) || 0,
+      status: 'Pending',
+      role: 'trainer',
     });
 
-    res.status(201).json({
-      _id: trainer._id,
-      name: trainer.name,
-      email: trainer.email,
-      status: trainer.status,
-      role: trainer.role || 'trainer',
-      token: generateToken(trainer._id),
-    });
+    res.status(201).json(buildAuthPayload(trainer, 'trainer'));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
 };
 
-// @desc    Trainer Login
+// @desc    Login trainer / admin
 // @route   POST /api/auth/trainer/login
 exports.loginTrainer = async (req, res) => {
-  const { email, password } = req.body;
   try {
-    const trainer = await Trainer.findOne({ email });
-    if (trainer && (await trainer.comparePassword(password))) {
-      res.json({
-        _id: trainer._id,
-        name: trainer.name,
-        email: trainer.email,
-        status: trainer.status,
-        role: trainer.role,
-        token: generateToken(trainer._id),
-      });
-    } else {
-      res.status(401).json({ message: 'Invalid email or password' });
+    const { email, password } = req.body;
+    const trainer = await Trainer.findOne({ email: new RegExp(`^${escapeRegex(email.trim())}$`, 'i') });
+
+    if (!trainer || !(await trainer.comparePassword(password))) {
+      return res.status(401).json({ message: 'Invalid credentials' });
     }
+
+    res.json(buildAuthPayload(trainer, trainer.role || 'trainer'));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
 };
 
-// @desc    Register a trainee (request for coach)
+// @desc    Register trainee (authorization code flow)
 // @route   POST /api/auth/trainee/register
 exports.registerTrainee = async (req, res) => {
   try {
-    const { name, email, password, dob, gender, height, weight, fitnessGoal, trainerId, authorizationCode } = req.body;
+    const { name, email, dob, gender, height, weight, goal, trainerId, authorizationCode } = req.body;
 
-    // 1. Validate Authorization Code (ensure it's not expired, not used, and active)
-    const authCode = await AuthorizationCode.findOne({
-      code: authorizationCode,
-      expiryDate: { $gt: new Date() },
-      isUsed: false,
-      status: 'Active'
-    });
-
-    if (!authCode) {
-      return res.status(400).json({ message: 'Invalid, expired, or already used authorization code' });
+    if (email) {
+      const exists = await Trainee.findOne({ email: email.trim().toLowerCase() });
+      if (exists) return res.status(400).json({ message: 'Trainee already exists' });
     }
 
-    // 2. Check if a Trainee already exists under this code
-    let trainee = await Trainee.findOne({ authorizationCode });
+    const goalMap = {
+      Bulk: 'BULKING',
+      Bulking: 'BULKING',
+      BULKING: 'BULKING',
+      Cut: 'CUTTING',
+      Cutting: 'CUTTING',
+      CUTTING: 'CUTTING',
+      'Fat Loss': 'FAT_LOSS',
+      FAT_LOSS: 'FAT_LOSS',
+      Recomposition: 'BODY_RECOMPOSITION',
+      'Body Recomposition': 'BODY_RECOMPOSITION',
+      BODY_RECOMPOSITION: 'BODY_RECOMPOSITION',
+    };
 
-    if (trainee) {
-      // Ensure the email is not taken by another trainee
-      if (email && email !== trainee.email) {
-        const emailExists = await Trainee.findOne({ email, authorizationCode: { $ne: authorizationCode } });
-        if (emailExists) {
-          return res.status(400).json({ message: 'Trainee with this email already exists' });
-        }
-      }
-
-      // Update the existing trainee record pre-created by the trainer
-      trainee.name = name || trainee.name;
-      trainee.email = email || trainee.email;
-      if (password) {
-        trainee.password = password; // Hashed automatically by Trainee pre-save hook
-      }
-      trainee.dob = dob || trainee.dob;
-      trainee.gender = gender || trainee.gender;
-      trainee.height = height || trainee.height;
-      trainee.weight = weight || trainee.weight;
-      trainee.fitnessGoal = fitnessGoal || trainee.fitnessGoal;
-      trainee.status = 'Pending';
-
-      await trainee.save();
-    } else {
-      // Fallback: Create new trainee if not pre-created (ensure email is unique)
-      if (email) {
-        const emailExists = await Trainee.findOne({ email });
-        if (emailExists) {
-          return res.status(400).json({ message: 'Trainee with this email already exists' });
-        }
-      }
-
-      trainee = await Trainee.create({
-        name,
-        email,
-        password,
-        dob,
-        gender,
-        height,
-        weight,
-        fitnessGoal,
-        trainer: trainerId || authCode.trainer,
-        authorizationCode,
-        status: 'Pending'
-      });
-    }
-
-    // 3. Mark the Authorization Code as used and revoked
-    authCode.isUsed = true;
-    authCode.status = 'Revoked';
-    await authCode.save();
-
-    res.status(201).json({
-      message: 'Registration request sent to coach',
-      _id: trainee._id,
-      status: trainee.status
+    const trainee = await Trainee.create({
+      name,
+      email: email?.trim().toLowerCase(),
+      password: Math.random().toString(36).slice(-8),
+      dob: dob || new Date('2000-01-01'),
+      gender: ['Male', 'Female', 'Other'].includes(gender) ? gender : 'Male',
+      height: height || 0,
+      weight: weight || 0,
+      fitnessGoal: goalMap[goal] || 'FAT_LOSS',
+      trainer: trainerId,
+      authorizationCode,
+      status: 'Pending',
+      role: 'trainee',
+      isOnboarded: false,
     });
+
+    res.status(201).json(buildAuthPayload(trainee, 'trainee'));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
 };
 
-// @desc    Trainee Login
+// @desc    Login trainee (Anup code or email + password)
+// @route   POST /api/auth/trainee/login
 exports.loginTrainee = async (req, res) => {
-  const { email, password, code } = req.body;
   try {
-    if (code) {
-      const trainee = await Trainee.findOne({ authorizationCode: code });
-      if (trainee) {
-        // Automatically activate if logging in with code for the first time
-        if (trainee.status === 'Pending') {
-          trainee.status = 'Active';
-          await trainee.save();
-        }
-        return res.json({
-          _id: trainee._id,
-          name: trainee.name,
-          email: trainee.email,
-          role: trainee.role,
-          onboardingCompleted: trainee.isOnboarded,
-          trainingMode: trainee.trainingMode,
-          token: generateToken(trainee._id),
-        });
-      } else {
-        return res.status(401).json({ message: 'Invalid RUKD code' });
+    const { email, password, code } = req.body;
+    let trainee;
+
+    if (code && code.trim()) {
+      trainee = await Trainee.findOne({
+        authorizationCode: code.trim().toUpperCase(),
+      });
+    } else if (email && password) {
+      trainee = await Trainee.findOne({
+        email: email.trim().toLowerCase(),
+      });
+      if (trainee && !(await trainee.comparePassword(password))) {
+        return res.status(401).json({ message: 'Invalid credentials' });
       }
+    } else {
+      return res.status(400).json({ message: 'Provide authorization code or email and password' });
     }
 
-    const trainee = await Trainee.findOne({ email });
-    if (trainee && trainee.status === 'Active' && (await trainee.comparePassword(password))) {
-      res.json({
-        _id: trainee._id,
-        name: trainee.name,
-        email: trainee.email,
-        role: trainee.role,
-        onboardingCompleted: trainee.isOnboarded,
-        trainingMode: trainee.trainingMode,
-        token: generateToken(trainee._id),
-      });
-    } else if (trainee && trainee.status === 'Pending') {
-      res.status(401).json({ message: 'Account pending activation by coach' });
-    } else {
-      res.status(401).json({ message: 'Invalid email or password' });
+    if (!trainee) {
+      return res.status(401).json({ message: 'Invalid credentials' });
     }
+
+    res.json(buildAuthPayload(trainee, 'trainee'));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -411,7 +382,8 @@ exports.getMe = async (req, res) => {
       role,
       status: user.status,
       onboardingCompleted: isTrainee ? !!user.isOnboarded : true,
-      trainingMode: isTrainee ? user.trainingMode : null
+      trainingMode: isTrainee ? user.trainingMode ?? null : null,
+      fitnessGoal: isTrainee ? user.fitnessGoal ?? null : null,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -436,7 +408,7 @@ exports.uploadTrainerId = async (req, res) => {
 
     res.status(200).json({
       message: 'ID uploaded successfully',
-      govtIdUrl: trainer.govtIdUrl
+      govtIdUrl: trainer.govtIdUrl,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

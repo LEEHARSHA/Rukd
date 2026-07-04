@@ -3,13 +3,27 @@ const AuthorizationCode = require('../models/AuthorizationCode');
 const ProgressLog = require('../models/ProgressLog');
 const WorkoutPlan = require('../models/WorkoutPlan');
 const DietPlan = require('../models/DietPlan');
+const CoachAssignment = require('../models/CoachAssignment');
+const DailyWaterIntake = require('../models/DailyWaterIntake');
+const WaterStreak = require('../models/WaterStreak');
+const WaterLog = require('../models/WaterLog');
+const SleepLog = require('../models/SleepLog');
+const CalorieLog = require('../models/CalorieLog');
+const StepLog = require('../models/StepLog');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+const { generateCustomMealPlan } = require('./nutritionController');
 
-// Helper to generate RUKD-XXXX-XXXX code
+const traineeOwnedByTrainer = (trainee, trainerId) => {
+  if (!trainee || !trainee.trainer || !trainerId) return false;
+  return trainee.trainer.toString() === trainerId.toString();
+};
+
+// Helper to generate ANUP-XXXX-XXXX code
 const generateAuthCode = () => {
   const part1 = crypto.randomBytes(2).toString('hex').toUpperCase();
   const part2 = crypto.randomBytes(2).toString('hex').toUpperCase();
-  return `RUKD-${part1}-${part2}`;
+  return `ANUP-${part1}-${part2}`;
 };
 
 // @desc    Create a new trainee and generate auth code
@@ -18,9 +32,11 @@ exports.createTrainee = async (req, res) => {
   try {
     const { name, email, dob, gender, height, weight, goal, expiryDays, authorizationCode } = req.body;
 
-    const traineeExists = await Trainee.findOne({ email });
-    if (email && traineeExists) {
-      return res.status(400).json({ message: 'Trainee with this email already exists' });
+    if (email && email.trim() !== "") {
+      const traineeExists = await Trainee.findOne({ email: email.toLowerCase() });
+      if (traineeExists) {
+        return res.status(400).json({ message: 'Trainee with this email already exists' });
+      }
     }
 
     const code = authorizationCode || generateAuthCode();
@@ -35,12 +51,17 @@ exports.createTrainee = async (req, res) => {
     const expiryDate = new Date();
     expiryDate.setDate(expiryDate.getDate() + (parseInt(expiryDays) || 30));
 
-    // Ensure goal matches enum: ['Bulk', 'Cut', 'Recomposition', 'Fat Loss']
-    let validGoal = goal;
-    const allowedGoals = ['Bulk', 'Cut', 'Recomposition', 'Fat Loss'];
-    if (!allowedGoals.includes(goal)) {
-        validGoal = 'Fat Loss'; // Default if not matched
-    }
+    // Ensure goal matches enum: ['BULKING', 'CUTTING', 'FAT_LOSS', 'BODY_RECOMPOSITION']
+    const goalMap = {
+        'Bulk': 'BULKING',
+        'Bulking': 'BULKING',
+        'Cut': 'CUTTING',
+        'Cutting': 'CUTTING',
+        'Fat Loss': 'FAT_LOSS',
+        'Recomposition': 'BODY_RECOMPOSITION',
+        'Body Recomposition': 'BODY_RECOMPOSITION'
+    };
+    const validGoal = goalMap[goal] || 'FAT_LOSS';
 
     // Ensure gender matches enum: ['Male', 'Female', 'Other']
     let validGender = gender;
@@ -49,24 +70,29 @@ exports.createTrainee = async (req, res) => {
         validGender = 'Male';
     }
 
-    const trainee = await Trainee.create({
+    const traineeData = {
       name,
-      email,
       dob: dob || new Date('2000-01-01'),
       gender: validGender,
       height: height || 0,
       weight: weight || 0,
-      goal: validGoal,
+      fitnessGoal: validGoal,
       trainer: req.user._id,
       authorizationCode: code
-    });
+    };
+
+    if (email && email.trim() !== "") {
+      traineeData.email = email.toLowerCase();
+    }
+
+    const trainee = await Trainee.create(traineeData);
 
     try {
       await AuthorizationCode.create({
         code,
         trainer: req.user._id,
         traineeName: name,
-        traineeDob: dob || new Date('2000-01-01'),
+        traineeDob: traineeData.dob,
         expiryDate
       });
     } catch (authError) {
@@ -93,7 +119,7 @@ exports.activateTrainee = async (req, res) => {
     const { password } = req.body;
     const trainee = await Trainee.findById(req.params.id);
 
-    if (!trainee || trainee.trainer.toString() !== req.user._id.toString()) {
+    if (!traineeOwnedByTrainer(trainee, req.user._id)) {
       return res.status(404).json({ message: 'Trainee not found' });
     }
 
@@ -123,7 +149,8 @@ exports.activateTrainee = async (req, res) => {
 // @route   GET /api/trainer/trainees
 exports.getTrainees = async (req, res) => {
   try {
-    const trainees = await Trainee.find({ trainer: req.user._id }).sort({ createdAt: -1 });
+    console.log(`[MONGODB] Query: Fetching trainees for trainer ID: ${req.user._id} where isActive is true`);
+    const trainees = await Trainee.find({ trainer: req.user._id, isActive: { $ne: false } }).sort({ createdAt: -1 });
     res.json(trainees);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -135,7 +162,7 @@ exports.getTrainees = async (req, res) => {
 exports.updateTraineeStatus = async (req, res) => {
   try {
     const trainee = await Trainee.findById(req.params.id);
-    if (!trainee || trainee.trainer.toString() !== req.user._id.toString()) {
+    if (!traineeOwnedByTrainer(trainee, req.user._id)) {
       return res.status(404).json({ message: 'Trainee not found' });
     }
 
@@ -209,23 +236,60 @@ exports.getTraineeComparison = async (req, res) => {
 exports.updateWorkout = async (req, res) => {
   try {
     const { traineeId, workoutPlan } = req.body;
+    console.log(`[WORKOUT SAVE] Received update for traineeId=${traineeId}`);
 
-    // Remove all existing plans for this trainee to ensure a clean state
-    // (Alternative: only delete the days provided in workoutPlan, but
-    // replacing the whole week is often safer for this type of UI)
-    await WorkoutPlan.deleteMany({ trainee: traineeId });
+    if (!traineeId) {
+        return res.status(400).json({ message: 'Trainee ID is required' });
+    }
 
-    if (workoutPlan && workoutPlan.length > 0) {
-      const plans = workoutPlan.map(plan => ({
+    const normalizedWorkoutPlan = Array.isArray(workoutPlan) ? workoutPlan : [];
+
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      { coach: req.user._id, trainee: traineeId, workoutPlan: normalizedWorkoutPlan, updatedAt: new Date() },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    console.log(`[MONGODB UPDATE] Workout assignment saved for traineeId=${traineeId} assignmentId=${assignment._id}`);
+
+    const deleteResult = await WorkoutPlan.deleteMany({ trainee: traineeId });
+    console.log(`[MONGODB UPDATE] Deleted ${deleteResult.deletedCount} existing workout plans for traineeId=${traineeId}`);
+
+    if (normalizedWorkoutPlan.length > 0) {
+      const plans = normalizedWorkoutPlan.map(plan => ({
         ...plan,
         trainee: traineeId,
         trainer: req.user._id
       }));
-      await WorkoutPlan.insertMany(plans);
+      const insertedPlans = await WorkoutPlan.insertMany(plans);
+      console.log(`[MONGODB INSERT] Successfully inserted ${insertedPlans.length} workout plans for traineeId=${traineeId}`);
     }
 
-    res.json({ message: 'Workout plan updated successfully' });
+    res.json({ message: 'Workout plan updated successfully', assignment });
   } catch (error) {
+    console.error(`[WORKOUT SAVE ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Get all workout plans for a trainee
+// @route   GET /api/trainer/trainee-workout/:traineeId
+exports.getTraineeWorkout = async (req, res) => {
+  try {
+    const { traineeId } = req.params;
+    console.log(`[WORKOUT LOAD] Requesting workout plans for traineeId=${traineeId}`);
+
+    const assignment = await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId }).lean();
+    if (assignment && Array.isArray(assignment.workoutPlan) && assignment.workoutPlan.length > 0) {
+      console.log(`[WORKOUT LOAD] Loaded workout assignment from CoachAssignment for traineeId=${traineeId}`);
+      return res.json(assignment.workoutPlan);
+    }
+
+    const plans = await WorkoutPlan.find({ trainee: traineeId }).lean();
+    console.log(`[WORKOUT LOAD] Found and returning ${plans.length} plans for traineeId=${traineeId}`);
+
+    res.json(plans);
+  } catch (error) {
+    console.error(`[WORKOUT LOAD ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
   }
 };
@@ -235,19 +299,407 @@ exports.updateWorkout = async (req, res) => {
 exports.updateDiet = async (req, res) => {
   try {
     const { traineeId, dietPlan } = req.body;
+    const day = dietPlan.day || 'Monday';
+    console.log(`[DIET SAVE] Persisting diet assignment for traineeId=${traineeId} day=${day}`);
+
+    const trainee = await Trainee.findById(traineeId);
+    if (!trainee) {
+        return res.status(404).json({ message: 'Trainee not found' });
+    }
+
+    let mealPlan = dietPlan.mealPlan;
+    if (!mealPlan || mealPlan.length === 0) {
+        console.log(`[DIET SAVE] Auto-generating meal plan for traineeId=${traineeId}`);
+        const generated = generateCustomMealPlan(
+            dietPlan.targetCalories,
+            dietPlan.macros?.protein || 0,
+            dietPlan.macros?.carbs || 0,
+            dietPlan.macros?.fat || 0,
+            trainee.dietType || 'Non Vegetarian',
+            trainee.budgetType || 'Medium Budget'
+        );
+
+        mealPlan = Object.keys(generated).map(type => ({
+            type,
+            ...generated[type]
+        }));
+    }
+
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      {
+        coach: req.user._id,
+        trainee: traineeId,
+        diet: {
+          day,
+          calories: dietPlan.targetCalories || 0,
+          protein: dietPlan.macros?.protein || 0,
+          carbs: dietPlan.macros?.carbs || 0,
+          fats: dietPlan.macros?.fat || 0,
+          coachNotes: dietPlan.notes || '',
+          notes: dietPlan.notes || '',
+          mealPlan,
+          lastUpdated: new Date()
+        },
+        updatedAt: new Date()
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
 
     const diet = await DietPlan.findOneAndUpdate(
-      { trainee: traineeId },
+      { trainee: traineeId, day: day },
       {
         ...dietPlan,
+        day,
+        mealPlan,
+        notes: dietPlan.notes || '',
         trainer: req.user._id,
         trainee: traineeId
       },
       { upsert: true, new: true }
     );
 
-    res.json({ message: 'Diet plan updated successfully', diet });
+    trainee.dailyCalories = dietPlan.targetCalories;
+    trainee.dailyProtein = dietPlan.macros?.protein || 0;
+    trainee.dailyCarbs = dietPlan.macros?.carbs || 0;
+    trainee.dailyFats = dietPlan.macros?.fat || 0;
+    await trainee.save();
+
+    console.log(`[MONGODB UPDATE] Diet assignment saved for traineeId=${traineeId} day=${day} assignmentId=${assignment._id}`);
+
+    res.json({ message: 'Diet plan updated successfully', diet, assignment });
   } catch (error) {
+    console.error(`[DIET SAVE ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Get diet plan for trainee by day
+// @route   GET /api/trainer/trainee-diet/:traineeId/:day
+exports.getTraineeDietByDay = async (req, res) => {
+  try {
+    const { traineeId, day } = req.params;
+    console.log(`[DIET LOAD] Fetching diet for traineeId=${traineeId} day=${day}`);
+
+    let diet = await DietPlan.findOne({ trainee: traineeId, day }).lean();
+    if (diet) {
+        console.log(`[DIET LOAD] Found diet for traineeId=${traineeId} day=${day}`);
+        return res.json(diet);
+    }
+
+    const assignment = await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId }).lean();
+    if (assignment && assignment.diet) {
+        console.log(`[DIET LOAD] Loaded diet assignment from CoachAssignment for traineeId=${traineeId} day=${day}`);
+        return res.json({
+            day,
+            bmr: 0,
+            tdee: 0,
+            targetCalories: assignment.diet.calories || 0,
+            macros: { protein: assignment.diet.protein || 0, carbs: assignment.diet.carbs || 0, fat: assignment.diet.fats || 0 },
+            mealPlan: assignment.diet.mealPlan || [],
+            supplements: [],
+            notes: assignment.diet.notes || assignment.diet.coachNotes || '',
+            createdAt: assignment.diet.lastUpdated
+        });
+    }
+
+    console.log(`[DIET LOAD] No diet found for traineeId=${traineeId} day=${day}`);
+    res.json({ day, mealPlan: [], supplements: [], targetCalories: 0, macros: { protein: 0, carbs: 0, fat: 0 } });
+  } catch (error) {
+    console.error(`[DIET LOAD ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Reset trainee password
+// @route   PUT /api/coach/trainee/reset-password  (also /api/trainer/trainee/reset-password)
+exports.resetTraineePassword = async (req, res) => {
+  try {
+    const { traineeId, newPassword } = req.body;
+    console.log(`[CONTROLLER] Password update request received traineeId=${traineeId}`);
+
+    if (!traineeId) {
+      return res.status(400).json({ success: false, message: 'traineeId is required' });
+    }
+    if (!newPassword || newPassword.length < 6) {
+      console.log(`[CONTROLLER] Validation failed - password too short`);
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long' });
+    }
+
+    console.log(`[MONGODB] Query: find trainee _id=${traineeId} trainer=${req.user._id}`);
+    const trainee = await Trainee.findOne({ _id: traineeId, trainer: req.user._id });
+    if (!trainee) {
+      console.log(`[CONTROLLER] Trainee not found or not owned by coach`);
+      return res.status(404).json({ success: false, message: 'Trainee not found' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    console.log(`[CONTROLLER] Password hashed with bcrypt`);
+
+    const updated = await Trainee.findByIdAndUpdate(
+      traineeId,
+      { password: hashedPassword },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(500).json({ success: false, message: 'Failed to update password' });
+    }
+
+    console.log(`[MONGODB] MongoDB update success - password stored for traineeId=${traineeId}`);
+    res.json({
+      success: true,
+      message: 'Password updated successfully'
+    });
+  } catch (error) {
+    console.error(`[CONTROLLER] Exception in resetTraineePassword: ${error.message}`);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get or create assignment for a trainee (loads all assigned data)
+// @route   GET /api/trainer/assignment/:traineeId
+exports.getAssignment = async (req, res) => {
+  try {
+    const { traineeId } = req.params;
+    console.log(`[WORKOUT LOAD] Fetching assignment for traineeId=${traineeId}`);
+
+    const trainee = await Trainee.findById(traineeId);
+    if (!trainee) return res.status(404).json({ message: 'Trainee not found' });
+
+    let assignment = await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId });
+
+    const response = {
+      trainee: {
+        _id: trainee._id,
+        name: trainee.name,
+        fitnessGoal: trainee.fitnessGoal || 'FAT_LOSS',
+        weight: trainee.weight,
+        height: trainee.height,
+        age: trainee.age,
+        gender: trainee.gender,
+        dietType: trainee.dietType,
+        budgetType: trainee.budgetType
+      }
+    };
+
+    if (assignment) {
+      response.assignment = assignment;
+      console.log(`[WORKOUT LOAD] Found existing assignment for traineeId=${traineeId}`);
+    } else {
+      response.assignment = null;
+      console.log(`[WORKOUT LOAD] No assignment found for traineeId=${traineeId}`);
+    }
+
+    res.json(response);
+  } catch (error) {
+    console.error(`[WORKOUT LOAD ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Update trainee goal
+// @route   POST /api/trainer/assignment/goal
+exports.updateGoal = async (req, res) => {
+  try {
+    const { traineeId, goal } = req.body;
+    console.log(`[GOAL SAVE] Received for traineeId=${traineeId} goal=${goal}`);
+
+    if (!traineeId || !goal) {
+      return res.status(400).json({ message: 'traineeId and goal are required' });
+    }
+
+    const validGoals = ['BULKING', 'CUTTING', 'FAT_LOSS', 'BODY_RECOMPOSITION'];
+    const normalizedGoal = goal.toUpperCase().replace(/ /g, '_');
+    if (!validGoals.includes(normalizedGoal)) {
+      return res.status(400).json({ message: 'Invalid goal. Must be Bulking, Cutting, Fat Loss, or Body Recomposition' });
+    }
+
+    // Update trainee's fitnessGoal
+    await Trainee.findByIdAndUpdate(traineeId, { fitnessGoal: normalizedGoal });
+
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      { coach: req.user._id, trainee: traineeId, goal: normalizedGoal, updatedAt: new Date() },
+      { upsert: true, new: true }
+    );
+
+    console.log(`[MONGODB UPDATE] Goal saved for traineeId=${traineeId} goal=${normalizedGoal}`);
+    console.log(`[GOAL SAVE] Success for traineeId=${traineeId}`);
+
+    res.json({ message: 'Goal updated successfully', goal: normalizedGoal, assignment });
+  } catch (error) {
+    console.error(`[GOAL SAVE ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Update workout assignment (persistent)
+// @route   POST /api/trainer/assignment/workout
+exports.updateAssignmentWorkout = async (req, res) => {
+  try {
+    const { traineeId, workoutPlan } = req.body;
+    console.log(`[WORKOUT SAVE] Assignment update received for traineeId=${traineeId}`);
+
+    if (!traineeId) {
+      return res.status(400).json({ message: 'Trainee ID is required' });
+    }
+
+    const normalizedWorkoutPlan = Array.isArray(workoutPlan) ? workoutPlan : [];
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      { coach: req.user._id, trainee: traineeId, workoutPlan: normalizedWorkoutPlan, updatedAt: new Date() },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    await WorkoutPlan.deleteMany({ trainee: traineeId });
+    if (normalizedWorkoutPlan.length > 0) {
+      await WorkoutPlan.insertMany(normalizedWorkoutPlan.map(plan => ({ ...plan, trainee: traineeId, trainer: req.user._id })));
+    }
+
+    console.log(`[MONGODB UPDATE] Workout assignment persisted for traineeId=${traineeId}`);
+
+    res.json({ message: 'Workout plan updated successfully', assignment });
+  } catch (error) {
+    console.error(`[WORKOUT SAVE ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Update diet assignment (persistent)
+// @route   POST /api/trainer/assignment/diet
+exports.updateAssignmentDiet = async (req, res) => {
+  try {
+    const { traineeId, diet } = req.body;
+    console.log(`[DIET SAVE] Assignment update received for traineeId=${traineeId}`);
+
+    if (!traineeId || !diet) {
+      return res.status(400).json({ message: 'traineeId and diet are required' });
+    }
+
+    const day = diet.day || 'Monday';
+    let mealPlan = diet.mealPlan;
+    if (!mealPlan || mealPlan.length === 0) {
+      console.log(`[DIET SAVE] Auto-generating meal plan for assignment traineeId=${traineeId}`);
+      const generated = generateCustomMealPlan(
+        diet.calories || diet.targetCalories || 0,
+        diet.protein || diet.macros?.protein || 0,
+        diet.carbs || diet.macros?.carbs || 0,
+        diet.fats || diet.macros?.fat || 0,
+        trainee?.dietType || 'Non Vegetarian',
+        trainee?.budgetType || 'Medium Budget'
+      );
+      mealPlan = Object.keys(generated).map(type => ({ type, ...generated[type] }));
+    }
+
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      {
+        coach: req.user._id,
+        trainee: traineeId,
+        diet: {
+          day,
+          calories: diet.calories || diet.targetCalories || 0,
+          protein: diet.protein || diet.macros?.protein || 0,
+          carbs: diet.carbs || diet.macros?.carbs || 0,
+          fats: diet.fats || diet.macros?.fat || 0,
+          coachNotes: diet.coachNotes || diet.notes || '',
+          notes: diet.notes || diet.coachNotes || '',
+          mealPlan,
+          lastUpdated: new Date()
+        },
+        updatedAt: new Date()
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    await DietPlan.findOneAndUpdate(
+      { trainee: traineeId, day },
+      {
+        trainee: traineeId,
+        trainer: req.user._id,
+        day,
+        targetCalories: diet.calories || diet.targetCalories || 0,
+        macros: {
+          protein: diet.protein || diet.macros?.protein || 0,
+          carbs: diet.carbs || diet.macros?.carbs || 0,
+          fat: diet.fats || diet.macros?.fat || 0
+        },
+        mealPlan: diet.mealPlan || [],
+        notes: diet.notes || diet.coachNotes || '',
+        supplements: diet.supplements || []
+      },
+      { upsert: true, new: true }
+    );
+    await Trainee.findByIdAndUpdate(traineeId, {
+      dailyCalories: diet.calories || diet.targetCalories || 0,
+      dailyProtein: diet.protein || diet.macros?.protein || 0,
+      dailyCarbs: diet.carbs || diet.macros?.carbs || 0,
+      dailyFats: diet.fats || diet.macros?.fat || 0
+    });
+
+    console.log(`[MONGODB UPDATE] Diet assignment persisted for traineeId=${traineeId}`);
+
+    res.json({ message: 'Diet updated successfully', assignment });
+  } catch (error) {
+    console.error(`[DIET SAVE ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Update supplements assignment (persistent)
+// @route   POST /api/trainer/assignment/supplements
+exports.updateAssignmentSupplements = async (req, res) => {
+  try {
+    const { traineeId, supplements } = req.body;
+    console.log(`[SUPPLEMENT SAVE] Received for traineeId=${traineeId}`);
+
+    if (!traineeId) {
+      return res.status(400).json({ message: 'traineeId is required' });
+    }
+
+    const assignment = await CoachAssignment.findOneAndUpdate(
+      { coach: req.user._id, trainee: traineeId },
+      { coach: req.user._id, trainee: traineeId, supplements: supplements || [], updatedAt: new Date() },
+      { upsert: true, new: true }
+    );
+
+    console.log(`[MONGODB UPDATE] Supplements saved for traineeId=${traineeId}`);
+
+    res.json({ message: 'Supplements updated successfully', assignment });
+  } catch (error) {
+    console.error(`[SUPPLEMENT SAVE ERROR] ${error.message}`);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Soft-delete trainee (isActive = false)
+// @route   DELETE /api/coach/trainee/:traineeId  (also /api/trainer/trainee/:traineeId)
+exports.deleteTrainee = async (req, res) => {
+  try {
+    const { traineeId } = req.params;
+    console.log(`[CONTROLLER] Delete trainee request received traineeId=${traineeId}`);
+
+    if (!traineeId) {
+      return res.status(400).json({ success: false, message: 'traineeId is required' });
+    }
+
+    console.log(`[MONGODB] Query: find trainee _id=${traineeId} trainer=${req.user._id}`);
+    const trainee = await Trainee.findOne({ _id: traineeId, trainer: req.user._id });
+    if (!trainee) {
+      console.log(`[CONTROLLER] Trainee not found or not owned by coach`);
+      return res.status(404).json({ success: false, message: 'Trainee not found' });
+    }
+
+    trainee.isActive = false;
+    trainee.status = 'Pending';
+    await trainee.save();
+    console.log(`[MONGODB] Delete success - traineeId=${traineeId} isActive=false`);
+
+    res.json({
+      success: true,
+      message: 'Trainee removed successfully'
+    });
+  } catch (error) {
+    console.error(`[CONTROLLER] Exception in deleteTrainee: ${error.message}`);
+    res.status(500).json({ success: false, message: error.message });
   }
 };

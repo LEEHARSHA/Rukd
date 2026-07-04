@@ -11,6 +11,7 @@ const TrainerSchema = new mongoose.Schema({
   gstNumber: { type: String },
   govtIdUrl: { type: String }, // Placeholder for file upload URL
   profilePhoto: { type: String },
+  googleUid: { type: String, sparse: true, index: true },
   experience: { type: Number, required: true },
   specialization: { type: String, default: '' },
   status: {

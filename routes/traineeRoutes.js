@@ -43,4 +43,7 @@ router.get('/diet/:day', getDietByDay);
 router.post('/sleep', logSleep);
 router.get('/sleep/analytics', getSleepAnalytics);
 
+// Recipes
+router.get('/recipes', require('../controllers/recipeController').getDailyRecipes);
+
 module.exports = router;
