@@ -39,10 +39,12 @@ exports.createTrainee = async (req, res) => {
       }
     }
 
-    const code = authorizationCode || generateAuthCode();
+    const code = (authorizationCode || generateAuthCode()).toUpperCase();
 
     // Check if code already exists
-    const codeExists = await AuthorizationCode.findOne({ code });
+    const codeExists = await AuthorizationCode.findOne({
+      code: new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+    });
     if (codeExists) {
       return res.status(400).json({ message: 'This authorization code is already in use. Please create a unique one.' });
     }
