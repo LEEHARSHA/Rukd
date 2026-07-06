@@ -758,6 +758,11 @@ class MainViewModel : ViewModel(), SensorEventListener {
                 }
                 if (response.isSuccessful) {
                     android.util.Log.d("DIET_SAVE", "Success")
+                    if (role == "trainer" || role == "admin") {
+                        fetchTraineeDietByDay(traineeId, dietPlan.day)
+                    } else {
+                        fetchTraineeDashboard()
+                    }
                     onSuccess()
                 } else {
                     errorMessage = getErrorMessage(response)

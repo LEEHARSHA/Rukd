@@ -11,6 +11,7 @@ const AIRecommendation = require('../models/AIRecommendation');
 const Trainee = require('../models/Trainee');
 const { upsertDynamicWorkout } = require('./workoutController');
 const { upsertDynamicNutritionPlan } = require('./nutritionController');
+const { buildTraineeDietResponse } = require('../utils/dietAssignmentUtils');
 
 // Helper to calculate AI targets
 const calculateAITargets = (trainee) => {
@@ -92,7 +93,8 @@ exports.updateProfile = async (req, res) => {
         if (name) trainee.name = name;
         if (phone !== undefined) trainee.phone = phone;
         if (trainingMode) trainee.trainingMode = trainingMode;
-        if (fitnessGoal) trainee.fitnessGoal = fitnessGoal.toUpperCase().replace(/ /g, '_');
+        const normalizedGoal = fitnessGoal ? fitnessGoal.toUpperCase().replace(/ /g, '_') : null;
+        if (normalizedGoal) trainee.fitnessGoal = normalizedGoal;
         if (gender) trainee.gender = gender;
         if (age) trainee.age = parseInt(age) || age;
         if (height) trainee.height = parseFloat(height) || height;
@@ -113,14 +115,14 @@ exports.updateProfile = async (req, res) => {
         if (dailyWater) trainee.dailyWater = dailyWater;
         if (dailySteps) trainee.dailySteps = dailySteps;
 
-        if (fitnessGoal && trainee.trainer) {
+        if (normalizedGoal && trainee.trainer) {
           try {
             await CoachAssignment.findOneAndUpdate(
               { trainee: trainee._id },
-              { coach: trainee.trainer, trainee: trainee._id, goal: fitnessGoal, updatedAt: new Date() },
+              { coach: trainee.trainer, trainee: trainee._id, goal: normalizedGoal, updatedAt: new Date() },
               { upsert: true }
             );
-            console.log(`[GOAL SAVE] Synced goal from profile update for traineeId=${trainee._id} goal=${fitnessGoal}`);
+            console.log(`[GOAL SAVE] Synced goal from profile update for traineeId=${trainee._id} goal=${normalizedGoal}`);
           } catch (err) {
             console.error(`[GOAL SAVE ERROR] ${err.message}`);
           }
@@ -173,18 +175,12 @@ exports.getDashboard = async (req, res) => {
       const coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
       if (coachAssignment && coachAssignment.diet) {
         console.log(`[DIET LOAD] Using coach assignment diet for trainee ${req.user._id} day ${dayName}`);
-        diet = {
-          day: dayName,
-          targetCalories: coachAssignment.diet.calories || 0,
-          macros: {
-            protein: coachAssignment.diet.protein || 0,
-            carbs: coachAssignment.diet.carbs || 0,
-            fat: coachAssignment.diet.fats || 0
-          },
-          mealPlan: coachAssignment.diet.mealPlan || [],
-          supplements: [],
-          notes: coachAssignment.diet.notes || coachAssignment.diet.coachNotes || ''
-        };
+        diet = buildTraineeDietResponse(coachAssignment, dayName, {
+          targetCalories: 0,
+          macros: { protein: 0, carbs: 0, fat: 0 },
+          mealPlan: [],
+          notes: ''
+        });
       }
     }
 
@@ -424,18 +420,12 @@ exports.getDietByDay = async (req, res) => {
         if (!diet) {
             const coachAssignment = await CoachAssignment.findOne({ trainee: req.user._id }).lean();
             if (coachAssignment && coachAssignment.diet) {
-                diet = {
-                    day,
-                    targetCalories: coachAssignment.diet.calories || 0,
-                    macros: {
-                        protein: coachAssignment.diet.protein || 0,
-                        carbs: coachAssignment.diet.carbs || 0,
-                        fat: coachAssignment.diet.fats || 0
-                    },
-                    mealPlan: coachAssignment.diet.mealPlan || [],
-                    supplements: [],
-                    notes: coachAssignment.diet.notes || coachAssignment.diet.coachNotes || ''
-                };
+                diet = buildTraineeDietResponse(coachAssignment, day, {
+                    targetCalories: 0,
+                    macros: { protein: 0, carbs: 0, fat: 0 },
+                    mealPlan: [],
+                    notes: ''
+                });
             }
         }
         res.json(diet);

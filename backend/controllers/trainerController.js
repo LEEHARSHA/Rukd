@@ -19,6 +19,11 @@ const traineeOwnedByTrainer = (trainee, trainerId) => {
   return trainee.trainer.toString() === trainerId.toString();
 };
 
+const normalizeGoal = (goal) => {
+  if (!goal) return 'FAT_LOSS';
+  return String(goal).toUpperCase().replace(/ /g, '_');
+};
+
 // Helper to generate ANUP-XXXX-XXXX code
 const generateAuthCode = () => {
   const part1 = crypto.randomBytes(2).toString('hex').toUpperCase();
@@ -39,10 +44,12 @@ exports.createTrainee = async (req, res) => {
       }
     }
 
-    const code = authorizationCode || generateAuthCode();
+    const code = (authorizationCode || generateAuthCode()).toUpperCase();
 
     // Check if code already exists
-    const codeExists = await AuthorizationCode.findOne({ code });
+    const codeExists = await AuthorizationCode.findOne({
+      code: new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+    });
     if (codeExists) {
       return res.status(400).json({ message: 'This authorization code is already in use. Please create a unique one.' });
     }
@@ -325,11 +332,15 @@ exports.updateDiet = async (req, res) => {
         }));
     }
 
+    const normalizedGoal = normalizeGoal(trainee.fitnessGoal || dietPlan.fitnessGoal || 'FAT_LOSS');
+    const supplements = Array.isArray(dietPlan.supplements) ? dietPlan.supplements : [];
+
     const assignment = await CoachAssignment.findOneAndUpdate(
       { coach: req.user._id, trainee: traineeId },
       {
         coach: req.user._id,
         trainee: traineeId,
+        goal: normalizedGoal,
         diet: {
           day,
           calories: dietPlan.targetCalories || 0,
@@ -339,8 +350,10 @@ exports.updateDiet = async (req, res) => {
           coachNotes: dietPlan.notes || '',
           notes: dietPlan.notes || '',
           mealPlan,
+          supplements,
           lastUpdated: new Date()
         },
+        supplements,
         updatedAt: new Date()
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -352,6 +365,7 @@ exports.updateDiet = async (req, res) => {
         ...dietPlan,
         day,
         mealPlan,
+        supplements,
         notes: dietPlan.notes || '',
         trainer: req.user._id,
         trainee: traineeId
@@ -363,9 +377,12 @@ exports.updateDiet = async (req, res) => {
     trainee.dailyProtein = dietPlan.macros?.protein || 0;
     trainee.dailyCarbs = dietPlan.macros?.carbs || 0;
     trainee.dailyFats = dietPlan.macros?.fat || 0;
+    if (trainee.fitnessGoal !== normalizedGoal) {
+      trainee.fitnessGoal = normalizedGoal;
+    }
     await trainee.save();
 
-    console.log(`[MONGODB UPDATE] Diet assignment saved for traineeId=${traineeId} day=${day} assignmentId=${assignment._id}`);
+    console.log(`[MONGODB UPDATE] Diet assignment saved for traineeId=${traineeId} day=${day} assignmentId=${assignment._id} supplements=${supplements.length}`);
 
     res.json({ message: 'Diet plan updated successfully', diet, assignment });
   } catch (error) {
@@ -389,6 +406,11 @@ exports.getTraineeDietByDay = async (req, res) => {
 
     const assignment = await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId }).lean();
     if (assignment && assignment.diet) {
+        const supplements = Array.isArray(assignment.diet.supplements)
+            ? assignment.diet.supplements
+            : Array.isArray(assignment.supplements)
+                ? assignment.supplements
+                : [];
         console.log(`[DIET LOAD] Loaded diet assignment from CoachAssignment for traineeId=${traineeId} day=${day}`);
         return res.json({
             day,
@@ -397,7 +419,7 @@ exports.getTraineeDietByDay = async (req, res) => {
             targetCalories: assignment.diet.calories || 0,
             macros: { protein: assignment.diet.protein || 0, carbs: assignment.diet.carbs || 0, fat: assignment.diet.fats || 0 },
             mealPlan: assignment.diet.mealPlan || [],
-            supplements: [],
+            supplements,
             notes: assignment.diet.notes || assignment.diet.coachNotes || '',
             createdAt: assignment.diet.lastUpdated
         });
@@ -508,8 +530,8 @@ exports.updateGoal = async (req, res) => {
       return res.status(400).json({ message: 'traineeId and goal are required' });
     }
 
-    const validGoals = ['BULKING', 'CUTTING', 'FAT_LOSS', 'BODY_RECOMPOSITION'];
-    const normalizedGoal = goal.toUpperCase().replace(/ /g, '_');
+    const validGoals = ['BULKING', 'CUTTING', 'FAT_LOSS', 'BODY_RECOMPOSITION', 'ATHLETE_TRAINING'];
+    const normalizedGoal = normalizeGoal(goal);
     if (!validGoals.includes(normalizedGoal)) {
       return res.status(400).json({ message: 'Invalid goal. Must be Bulking, Cutting, Fat Loss, or Body Recomposition' });
     }
@@ -577,6 +599,8 @@ exports.updateAssignmentDiet = async (req, res) => {
     }
 
     const day = diet.day || 'Monday';
+    const supplements = Array.isArray(diet.supplements) ? diet.supplements : [];
+    const traineeForAssignment = await Trainee.findById(traineeId);
     let mealPlan = diet.mealPlan;
     if (!mealPlan || mealPlan.length === 0) {
       console.log(`[DIET SAVE] Auto-generating meal plan for assignment traineeId=${traineeId}`);
@@ -585,8 +609,8 @@ exports.updateAssignmentDiet = async (req, res) => {
         diet.protein || diet.macros?.protein || 0,
         diet.carbs || diet.macros?.carbs || 0,
         diet.fats || diet.macros?.fat || 0,
-        trainee?.dietType || 'Non Vegetarian',
-        trainee?.budgetType || 'Medium Budget'
+        traineeForAssignment?.dietType || 'Non Vegetarian',
+        traineeForAssignment?.budgetType || 'Medium Budget'
       );
       mealPlan = Object.keys(generated).map(type => ({ type, ...generated[type] }));
     }
@@ -605,8 +629,10 @@ exports.updateAssignmentDiet = async (req, res) => {
           coachNotes: diet.coachNotes || diet.notes || '',
           notes: diet.notes || diet.coachNotes || '',
           mealPlan,
+          supplements,
           lastUpdated: new Date()
         },
+        supplements,
         updatedAt: new Date()
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -625,7 +651,7 @@ exports.updateAssignmentDiet = async (req, res) => {
         },
         mealPlan: diet.mealPlan || [],
         notes: diet.notes || diet.coachNotes || '',
-        supplements: diet.supplements || []
+        supplements
       },
       { upsert: true, new: true }
     );
@@ -656,13 +682,24 @@ exports.updateAssignmentSupplements = async (req, res) => {
       return res.status(400).json({ message: 'traineeId is required' });
     }
 
+    const normalizedSupplements = Array.isArray(supplements) ? supplements : [];
     const assignment = await CoachAssignment.findOneAndUpdate(
       { coach: req.user._id, trainee: traineeId },
-      { coach: req.user._id, trainee: traineeId, supplements: supplements || [], updatedAt: new Date() },
+      {
+        coach: req.user._id,
+        trainee: traineeId,
+        supplements: normalizedSupplements,
+        diet: {
+          ...(await CoachAssignment.findOne({ coach: req.user._id, trainee: traineeId }).lean())?.diet || {},
+          supplements: normalizedSupplements,
+          lastUpdated: new Date()
+        },
+        updatedAt: new Date()
+      },
       { upsert: true, new: true }
     );
 
-    console.log(`[MONGODB UPDATE] Supplements saved for traineeId=${traineeId}`);
+    console.log(`[MONGODB UPDATE] Supplements saved for traineeId=${traineeId} count=${normalizedSupplements.length}`);
 
     res.json({ message: 'Supplements updated successfully', assignment });
   } catch (error) {

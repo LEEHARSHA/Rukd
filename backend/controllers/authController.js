@@ -15,6 +15,49 @@ const generateToken = (id) => {
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const normalizeAuthCode = (value) => {
+  if (typeof value !== 'string') return '';
+  return value.trim().toUpperCase();
+};
+
+const findValidAuthorizationCode = async (code) => {
+  const normalizedCode = normalizeAuthCode(code);
+  if (!normalizedCode) return null;
+
+  console.log(`[INVITATION CODE VALIDATION] Validating code=${normalizedCode}`);
+  const authCode = await AuthorizationCode.findOne({
+    code: new RegExp(`^${escapeRegex(normalizedCode)}$`, 'i'),
+    status: 'Active',
+    expiryDate: { $gte: new Date() },
+    isUsed: { $ne: true }
+  }).populate('trainer');
+
+  if (!authCode) {
+    console.log(`[INVITATION CODE VALIDATION] Invalid or expired code=${normalizedCode}`);
+    return null;
+  }
+
+  console.log(`[INVITATION CODE VALIDATION] Coach found for code=${normalizedCode} coachId=${authCode.trainer?._id}`);
+  return authCode;
+};
+
+const consumeAuthorizationCode = async (code) => {
+  const normalizedCode = normalizeAuthCode(code);
+  if (!normalizedCode) return null;
+
+  const updated = await AuthorizationCode.findOneAndUpdate(
+    { code: new RegExp(`^${escapeRegex(normalizedCode)}$`, 'i') },
+    { isUsed: true, status: 'Revoked', updatedAt: new Date() },
+    { new: true }
+  );
+
+  if (updated) {
+    console.log(`[INVITATION CODE USED] code=${normalizedCode}`);
+  }
+
+  return updated;
+};
+
 const findUserByEmail = async (email) => {
   const pattern = new RegExp(`^${escapeRegex(email)}$`, 'i');
   let user = await Trainer.findOne({ email: pattern });
@@ -289,6 +332,9 @@ exports.loginTrainer = async (req, res) => {
 exports.registerTrainee = async (req, res) => {
   try {
     const { name, email, dob, gender, height, weight, goal, trainerId, authorizationCode } = req.body;
+    const normalizedCode = normalizeAuthCode(authorizationCode);
+
+    console.log(`[INVITATION CODE RECEIVED] registration code=${normalizedCode}`);
 
     if (email) {
       const exists = await Trainee.findOne({ email: email.trim().toLowerCase() });
@@ -309,6 +355,18 @@ exports.registerTrainee = async (req, res) => {
       BODY_RECOMPOSITION: 'BODY_RECOMPOSITION',
     };
 
+    let linkedTrainerId = trainerId;
+    if (normalizedCode) {
+      const invitationCode = await findValidAuthorizationCode(normalizedCode);
+      if (invitationCode?.trainer) {
+        linkedTrainerId = invitationCode.trainer._id || invitationCode.trainer;
+        console.log(`[TRAINEE LINKED] Linked trainee to coachId=${linkedTrainerId}`);
+      } else {
+        console.log(`[INVITATION CODE VALIDATION] No active coach found for code=${normalizedCode}`);
+        return res.status(401).json({ message: 'Invalid invitation code' });
+      }
+    }
+
     const trainee = await Trainee.create({
       name,
       email: email?.trim().toLowerCase(),
@@ -318,13 +376,14 @@ exports.registerTrainee = async (req, res) => {
       height: height || 0,
       weight: weight || 0,
       fitnessGoal: goalMap[goal] || 'FAT_LOSS',
-      trainer: trainerId,
-      authorizationCode,
+      trainer: linkedTrainerId,
+      authorizationCode: normalizedCode,
       status: 'Pending',
       role: 'trainee',
       isOnboarded: false,
     });
 
+    console.log(`[TRAINEE CREATED] traineeId=${trainee._id} coachId=${linkedTrainerId}`);
     res.status(201).json(buildAuthPayload(trainee, 'trainee'));
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -336,29 +395,68 @@ exports.registerTrainee = async (req, res) => {
 exports.loginTrainee = async (req, res) => {
   try {
     const { email, password, code } = req.body;
+    const normalizedCode = normalizeAuthCode(code);
+    console.log(`[INVITATION CODE RECEIVED] login code=${normalizedCode}`);
+
     let trainee;
 
-    if (code && code.trim()) {
+    if (normalizedCode) {
+      const invitationCode = await findValidAuthorizationCode(normalizedCode);
+      if (!invitationCode) {
+        console.log(`[LOGIN FAILURE] Invalid invitation code=${normalizedCode}`);
+        return res.status(401).json({ message: 'Invalid invitation code' });
+      }
+
+      await consumeAuthorizationCode(normalizedCode);
+
       trainee = await Trainee.findOne({
-        authorizationCode: code.trim().toUpperCase(),
+        authorizationCode: new RegExp(`^${escapeRegex(normalizedCode)}$`, 'i')
       });
-    } else if (email && password) {
+
+      if (!trainee) {
+        console.log(`[TRAINEE CREATED] Creating trainee from invitation code=${normalizedCode}`);
+        trainee = await Trainee.create({
+          name: `Trainee ${normalizedCode}`,
+          password: Math.random().toString(36).slice(-8),
+          trainer: invitationCode.trainer?._id || invitationCode.trainer,
+          authorizationCode: normalizedCode,
+          status: 'Pending',
+          role: 'trainee',
+          isOnboarded: false,
+        });
+      } else {
+        trainee.trainer = invitationCode.trainer?._id || invitationCode.trainer;
+        trainee.authorizationCode = normalizedCode;
+        await trainee.save();
+      }
+
+      console.log(`[TRAINEE LINKED] traineeId=${trainee._id} coachId=${trainee.trainer}`);
+      console.log(`[JWT GENERATED] token for traineeId=${trainee._id}`);
+      return res.json(buildAuthPayload(trainee, 'trainee'));
+    }
+
+    if (email && password) {
       trainee = await Trainee.findOne({
         email: email.trim().toLowerCase(),
       });
       if (trainee && !(await trainee.comparePassword(password))) {
+        console.log(`[LOGIN FAILURE] Invalid password for email=${email}`);
         return res.status(401).json({ message: 'Invalid credentials' });
       }
     } else {
+      console.log(`[LOGIN FAILURE] Missing credentials`);
       return res.status(400).json({ message: 'Provide authorization code or email and password' });
     }
 
     if (!trainee) {
+      console.log(`[LOGIN FAILURE] Trainee not found for email=${email}`);
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
+    console.log(`[LOGIN SUCCESS] traineeId=${trainee._id}`);
     res.json(buildAuthPayload(trainee, 'trainee'));
   } catch (error) {
+    console.error(`[LOGIN ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
   }
 };

@@ -355,22 +355,6 @@ fun SettingsScreen(
                     }
                 }
 
-                item { SettingsSectionTitle("Support") }
-                item {
-                    SettingsCard {
-                        listOf(
-                            "Help Center" to Icons.Default.Help,
-                            "Contact Support" to Icons.Default.SupportAgent,
-                            "Report Bug" to Icons.Default.BugReport,
-                            "Send Feedback" to Icons.Default.Feedback,
-                            "Rate App" to Icons.Default.StarRate
-                        ).forEachIndexed { i, (label, icon) ->
-                            if (i > 0) SettingsDivider()
-                            SettingsNavRow(label, icon) { toast(context, "$label — coming soon") }
-                        }
-                    }
-                }
-
                 item { SettingsSectionTitle("About") }
                 item {
                     SettingsCard {
@@ -385,7 +369,7 @@ fun SettingsScreen(
                         }
                         SettingsDivider()
                         SettingsNavRow("Instagram", Icons.Default.CameraAlt) {
-                            openUrl(context, "https://instagram.com/anup.fitness")
+                            openUrl(context, "https://www.instagram.com/anupfitnessofficial")
                         }
                     }
                 }

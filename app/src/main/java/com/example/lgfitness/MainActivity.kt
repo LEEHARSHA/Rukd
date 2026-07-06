@@ -3712,7 +3712,7 @@ fun OnboardingScreen(viewModel: MainViewModel, onComplete: () -> Unit) {
                             "Body Recomposition" -> "BODY_RECOMPOSITION"
                             "Athlete Training" -> "ATHLETE_TRAINING"
                             else -> "FAT_LOSS"
-                        }
+                        }.uppercase().replace(" ", "_")
 
                         viewModel.updateProfile(
                             com.example.lgfitness.network.UpdateProfileRequest(
