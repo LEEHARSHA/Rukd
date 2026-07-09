@@ -45,18 +45,21 @@ exports.createTrainee = async (req, res) => {
     }
 
     const code = (authorizationCode || generateAuthCode()).toUpperCase();
+    console.log(`[CODE GENERATION] Generated code=${code}`);
 
     // Check if code already exists
     const codeExists = await AuthorizationCode.findOne({
-      code: new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+      code: code
     });
     if (codeExists) {
+      console.log(`[CODE DUPLICATE] Code already in use=${code}`);
       return res.status(400).json({ message: 'This authorization code is already in use. Please create a unique one.' });
     }
 
     // Calculate expiry date
     const expiryDate = new Date();
     expiryDate.setDate(expiryDate.getDate() + (parseInt(expiryDays) || 30));
+    console.log(`[CODE EXPIRY] Set expiry date to=${expiryDate}`);
 
     // Ensure goal matches enum: ['BULKING', 'CUTTING', 'FAT_LOSS', 'BODY_RECOMPOSITION']
     const goalMap = {
@@ -92,22 +95,30 @@ exports.createTrainee = async (req, res) => {
       traineeData.email = email.toLowerCase();
     }
 
+    console.log(`[TRAINEE CREATION] Creating trainee with data - name=${name}, trainer=${req.user._id}, code=${code}`);
     const trainee = await Trainee.create(traineeData);
+    console.log(`[TRAINEE CREATED] Trainee created - traineeId=${trainee._id}`);
 
     try {
-      await AuthorizationCode.create({
+      console.log(`[AUTH_CODE_CREATION] Creating AuthorizationCode - code=${code}, trainer=${req.user._id}, expiry=${expiryDate}`);
+      const authCodeDoc = await AuthorizationCode.create({
         code,
         trainer: req.user._id,
         traineeName: name,
         traineeDob: traineeData.dob,
-        expiryDate
+        expiryDate,
+        status: 'Active',  // Explicitly set status
+        isUsed: false      // Explicitly set isUsed
       });
+      console.log(`[AUTH_CODE_CREATED] AuthorizationCode created - authCodeId=${authCodeDoc._id}, status=${authCodeDoc.status}`);
     } catch (authError) {
       // Clean up pre-created trainee document if code generation fails
+      console.error(`[AUTH_CODE_CREATION_ERROR] Failed to create AuthorizationCode, cleaning up trainee - ${authError.message}`);
       await Trainee.findByIdAndDelete(trainee._id);
       throw authError;
     }
 
+    console.log(`[TRAINEE_READY] Trainee and code ready - traineeId=${trainee._id}, code=${code}`);
     res.status(201).json({
       message: 'Trainee created successfully',
       trainee,

@@ -22,37 +22,48 @@ const normalizeAuthCode = (value) => {
 
 const findValidAuthorizationCode = async (code) => {
   const normalizedCode = normalizeAuthCode(code);
-  if (!normalizedCode) return null;
+  if (!normalizedCode) {
+    console.log(`[CODE VALIDATION] Empty normalized code provided`);
+    return null;
+  }
 
-  console.log(`[INVITATION CODE VALIDATION] Validating code=${normalizedCode}`);
+  console.log(`[CODE VALIDATION] Validating code=${normalizedCode}`);
   const authCode = await AuthorizationCode.findOne({
-    code: new RegExp(`^${escapeRegex(normalizedCode)}$`, 'i'),
+    code: normalizedCode,
     status: 'Active',
     expiryDate: { $gte: new Date() },
     isUsed: { $ne: true }
   }).populate('trainer');
 
   if (!authCode) {
-    console.log(`[INVITATION CODE VALIDATION] Invalid or expired code=${normalizedCode}`);
+    console.log(`[CODE VALIDATION] Invalid or expired code=${normalizedCode}`);
+    console.log(`[CODE VALIDATION] Checked: status=Active, expiryDate>now, isUsed!=true`);
     return null;
   }
 
-  console.log(`[INVITATION CODE VALIDATION] Coach found for code=${normalizedCode} coachId=${authCode.trainer?._id}`);
+  console.log(`[CODE VALIDATION] Valid code found for code=${normalizedCode} coachId=${authCode.trainer?._id}`);
+  console.log(`[CODE VALIDATION] Code details - expiryDate: ${authCode.expiryDate}, status: ${authCode.status}`);
   return authCode;
 };
 
 const consumeAuthorizationCode = async (code) => {
   const normalizedCode = normalizeAuthCode(code);
-  if (!normalizedCode) return null;
+  if (!normalizedCode) {
+    console.log(`[CODE CONSUMPTION] Empty normalized code provided`);
+    return null;
+  }
 
+  console.log(`[CODE CONSUMPTION] Consuming code=${normalizedCode}`);
   const updated = await AuthorizationCode.findOneAndUpdate(
-    { code: new RegExp(`^${escapeRegex(normalizedCode)}$`, 'i') },
+    { code: normalizedCode },
     { isUsed: true, status: 'Revoked', updatedAt: new Date() },
     { new: true }
   );
 
   if (updated) {
-    console.log(`[INVITATION CODE USED] code=${normalizedCode}`);
+    console.log(`[CODE CONSUMPTION] Code marked as used - code=${normalizedCode}`);
+  } else {
+    console.log(`[CODE CONSUMPTION] Code not found for consumption - code=${normalizedCode}`);
   }
 
   return updated;
@@ -338,7 +349,10 @@ exports.registerTrainee = async (req, res) => {
 
     if (email) {
       const exists = await Trainee.findOne({ email: email.trim().toLowerCase() });
-      if (exists) return res.status(400).json({ message: 'Trainee already exists' });
+      if (exists) {
+        console.log(`[REGISTRATION FAILURE] Trainee with email already exists: ${email}`);
+        return res.status(400).json({ message: 'Trainee already exists' });
+      }
     }
 
     const goalMap = {
@@ -357,6 +371,7 @@ exports.registerTrainee = async (req, res) => {
 
     let linkedTrainerId = trainerId;
     if (normalizedCode) {
+      console.log(`[CODE VALIDATION] Finding AuthorizationCode for code=${normalizedCode}`);
       const invitationCode = await findValidAuthorizationCode(normalizedCode);
       if (invitationCode?.trainer) {
         linkedTrainerId = invitationCode.trainer._id || invitationCode.trainer;
@@ -383,9 +398,17 @@ exports.registerTrainee = async (req, res) => {
       isOnboarded: false,
     });
 
+    // Only consume the code AFTER successful trainee creation
+    if (normalizedCode) {
+      console.log(`[CODE CONSUMPTION] Marking code as used code=${normalizedCode}`);
+      await consumeAuthorizationCode(normalizedCode);
+      console.log(`[CODE CONSUMED] Code marked as used/revoked`);
+    }
+
     console.log(`[TRAINEE CREATED] traineeId=${trainee._id} coachId=${linkedTrainerId}`);
     res.status(201).json(buildAuthPayload(trainee, 'trainee'));
   } catch (error) {
+    console.error(`[REGISTRATION ERROR] ${error.message}`);
     res.status(500).json({ message: error.message });
   }
 };
@@ -401,20 +424,29 @@ exports.loginTrainee = async (req, res) => {
     let trainee;
 
     if (normalizedCode) {
+      console.log(`[CODE VALIDATION] Finding AuthorizationCode for code=${normalizedCode}`);
       const invitationCode = await findValidAuthorizationCode(normalizedCode);
       if (!invitationCode) {
         console.log(`[LOGIN FAILURE] Invalid invitation code=${normalizedCode}`);
         return res.status(401).json({ message: 'Invalid invitation code' });
       }
 
-      await consumeAuthorizationCode(normalizedCode);
+      console.log(`[CODE FOUND] AuthorizationCode found. trainer=${invitationCode.trainer?._id}`);
 
+      // Use exact string matching instead of regex for the unique authorizationCode field
+      console.log(`[TRAINEE LOOKUP] Searching for trainee with authorizationCode=${normalizedCode}`);
       trainee = await Trainee.findOne({
-        authorizationCode: new RegExp(`^${escapeRegex(normalizedCode)}$`, 'i')
+        authorizationCode: normalizedCode
       });
 
-      if (!trainee) {
-        console.log(`[TRAINEE CREATED] Creating trainee from invitation code=${normalizedCode}`);
+      if (trainee) {
+        console.log(`[TRAINEE FOUND] Found existing trainee ${trainee._id}`);
+        trainee.trainer = invitationCode.trainer?._id || invitationCode.trainer;
+        console.log(`[TRAINEE UPDATE] Updating trainer link to ${trainee.trainer}`);
+        await trainee.save();
+        console.log(`[TRAINEE UPDATED] Trainee saved with trainer link`);
+      } else {
+        console.log(`[TRAINEE NOT FOUND] Creating new trainee from invitation code=${normalizedCode}`);
         trainee = await Trainee.create({
           name: `Trainee ${normalizedCode}`,
           password: Math.random().toString(36).slice(-8),
@@ -424,11 +456,19 @@ exports.loginTrainee = async (req, res) => {
           role: 'trainee',
           isOnboarded: false,
         });
-      } else {
-        trainee.trainer = invitationCode.trainer?._id || invitationCode.trainer;
-        trainee.authorizationCode = normalizedCode;
-        await trainee.save();
+        console.log(`[TRAINEE CREATED] New trainee created with ID=${trainee._id}, trainer=${trainee.trainer}`);
       }
+
+      // Validate trainer was linked
+      if (!trainee.trainer) {
+        console.error(`[LOGIN FAILURE] Trainee trainer not set after creation/update`);
+        return res.status(500).json({ message: 'Failed to link trainer to trainee' });
+      }
+
+      // Only consume the code AFTER successful trainee creation/update
+      console.log(`[CODE CONSUMPTION] Marking code as used code=${normalizedCode}`);
+      await consumeAuthorizationCode(normalizedCode);
+      console.log(`[CODE CONSUMED] Code marked as used/revoked`);
 
       console.log(`[TRAINEE LINKED] traineeId=${trainee._id} coachId=${trainee.trainer}`);
       console.log(`[JWT GENERATED] token for traineeId=${trainee._id}`);
