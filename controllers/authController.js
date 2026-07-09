@@ -475,22 +475,24 @@ exports.loginTrainee = async (req, res) => {
       return res.json(buildAuthPayload(trainee, 'trainee'));
     }
 
-    if (email && password) {
-      trainee = await Trainee.findOne({
-        email: email.trim().toLowerCase(),
-      });
-      if (trainee && !(await trainee.comparePassword(password))) {
-        console.log(`[LOGIN FAILURE] Invalid password for email=${email}`);
+    const normalizedEmail = email?.trim().toLowerCase();
+    if (normalizedEmail && password) {
+      console.log(`[EMAIL LOGIN] Looking up trainee by email=${normalizedEmail}`);
+      trainee = await Trainee.findOne({ email: new RegExp(`^${escapeRegex(normalizedEmail)}$`, 'i') });
+
+      if (!trainee) {
+        console.log(`[LOGIN FAILURE] Trainee not found for email=${normalizedEmail}`);
+        return res.status(401).json({ message: 'Invalid credentials' });
+      }
+
+      const passwordMatches = await trainee.comparePassword(password);
+      if (!passwordMatches) {
+        console.log(`[LOGIN FAILURE] Invalid password for email=${normalizedEmail}`);
         return res.status(401).json({ message: 'Invalid credentials' });
       }
     } else {
       console.log(`[LOGIN FAILURE] Missing credentials`);
       return res.status(400).json({ message: 'Provide authorization code or email and password' });
-    }
-
-    if (!trainee) {
-      console.log(`[LOGIN FAILURE] Trainee not found for email=${email}`);
-      return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     console.log(`[LOGIN SUCCESS] traineeId=${trainee._id}`);
