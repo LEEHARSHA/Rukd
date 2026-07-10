@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
 
 const AuthorizationCodeSchema = new mongoose.Schema({
-  code: { type: String, required: true, unique: true },
+  authorizationCode: { type: String, unique: true, sparse: true },
+  code: { type: String, unique: true, sparse: true },
   trainer: { type: mongoose.Schema.Types.ObjectId, ref: 'Trainer', required: true },
   traineeName: { type: String, required: true },
   traineeDob: { type: Date, required: true },

@@ -103,12 +103,13 @@ exports.createTrainee = async (req, res) => {
       console.log(`[AUTH_CODE_CREATION] Creating AuthorizationCode - code=${code}, trainer=${req.user._id}, expiry=${expiryDate}`);
       const authCodeDoc = await AuthorizationCode.create({
         code,
+        authorizationCode: code,
         trainer: req.user._id,
         traineeName: name,
         traineeDob: traineeData.dob,
         expiryDate,
-        status: 'Active',  // Explicitly set status
-        isUsed: false      // Explicitly set isUsed
+        status: 'Active',
+        isUsed: false
       });
       console.log(`[AUTH_CODE_CREATED] AuthorizationCode created - authCodeId=${authCodeDoc._id}, status=${authCodeDoc.status}`);
     } catch (authError) {

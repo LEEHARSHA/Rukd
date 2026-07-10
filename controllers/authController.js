@@ -20,43 +20,63 @@ const normalizeAuthCode = (value) => {
   return value.trim().toUpperCase();
 };
 
+const buildAuthorizationCodeLookup = (code) => {
+  const normalizedCode = normalizeAuthCode(code);
+  return {
+    $or: [
+      { authorizationCode: { $regex: `^${escapeRegex(normalizedCode)}$`, $options: 'i' } },
+      { code: { $regex: `^${escapeRegex(normalizedCode)}$`, $options: 'i' } }
+    ]
+  };
+};
+
 const findValidAuthorizationCode = async (code) => {
   const normalizedCode = normalizeAuthCode(code);
   if (!normalizedCode) {
-    console.log(`[CODE VALIDATION] Empty normalized code provided`);
+    console.log(`[AUTH CODE] Empty normalized code provided`);
     return null;
   }
 
-  console.log(`[CODE VALIDATION] Validating code=${normalizedCode}`);
+  console.log(`[AUTH CODE] Authorization code entered=${normalizedCode}`);
+  console.log(`[AUTH CODE] Searching MongoDB for authorizationCode=${normalizedCode}`);
+  console.log(`[AUTH CODE] Collection searched=AuthorizationCode, field searched=authorizationCode/code`);
   const authCode = await AuthorizationCode.findOne({
-    code: normalizedCode,
+    ...buildAuthorizationCodeLookup(normalizedCode),
     status: 'Active',
     expiryDate: { $gte: new Date() },
     isUsed: { $ne: true }
   }).populate('trainer');
 
   if (!authCode) {
-    console.log(`[CODE VALIDATION] Invalid or expired code=${normalizedCode}`);
-    console.log(`[CODE VALIDATION] Checked: status=Active, expiryDate>now, isUsed!=true`);
+    console.log(`[AUTH CODE] Coach not found for code=${normalizedCode}`);
+    console.log(`[AUTH CODE] Checked: status=Active, expiryDate>now, isUsed!=true`);
     return null;
   }
 
-  console.log(`[CODE VALIDATION] Valid code found for code=${normalizedCode} coachId=${authCode.trainer?._id}`);
-  console.log(`[CODE VALIDATION] Code details - expiryDate: ${authCode.expiryDate}, status: ${authCode.status}`);
+  console.log(`[AUTH CODE] Coach found for code=${normalizedCode} coachId=${authCode.trainer?._id}`);
+  console.log(`[AUTH CODE] Authorization successful for code=${normalizedCode}`);
   return authCode;
 };
 
 const consumeAuthorizationCode = async (code) => {
   const normalizedCode = normalizeAuthCode(code);
   if (!normalizedCode) {
-    console.log(`[CODE CONSUMPTION] Empty normalized code provided`);
+    console.log(`[AUTH CODE] Empty normalized code provided`);
     return null;
   }
 
-  console.log(`[CODE CONSUMPTION] Consuming code=${normalizedCode}`);
+  console.log(`[AUTH CODE] Consuming code=${normalizedCode}`);
   const updated = await AuthorizationCode.findOneAndUpdate(
-    { code: normalizedCode },
-    { isUsed: true, status: 'Revoked', updatedAt: new Date() },
+    buildAuthorizationCodeLookup(normalizedCode),
+    {
+      $set: {
+        isUsed: true,
+        status: 'Revoked',
+        updatedAt: new Date(),
+        authorizationCode: normalizedCode,
+        code: normalizedCode
+      }
+    },
     { new: true }
   );
 
@@ -417,26 +437,25 @@ exports.registerTrainee = async (req, res) => {
 // @route   POST /api/auth/trainee/login
 exports.loginTrainee = async (req, res) => {
   try {
-    const { email, password, code } = req.body;
-    const normalizedCode = normalizeAuthCode(code);
-    console.log(`[INVITATION CODE RECEIVED] login code=${normalizedCode}`);
+    const { email, password, code, authorizationCode } = req.body;
+    const normalizedCode = normalizeAuthCode(authorizationCode || code);
+    console.log(`[AUTH CODE] Authorization code received=${normalizedCode}`);
+    console.log(`[AUTH CODE] Authorization code sent=${normalizedCode}`);
 
     let trainee;
 
     if (normalizedCode) {
-      console.log(`[CODE VALIDATION] Finding AuthorizationCode for code=${normalizedCode}`);
+      console.log(`[AUTH CODE] Finding AuthorizationCode for code=${normalizedCode}`);
       const invitationCode = await findValidAuthorizationCode(normalizedCode);
       if (!invitationCode) {
-        console.log(`[LOGIN FAILURE] Invalid invitation code=${normalizedCode}`);
+        console.log(`[AUTH CODE] Login failure: invalid invitation code=${normalizedCode}`);
         return res.status(401).json({ message: 'Invalid invitation code' });
       }
 
-      console.log(`[CODE FOUND] AuthorizationCode found. trainer=${invitationCode.trainer?._id}`);
-
-      // Use exact string matching instead of regex for the unique authorizationCode field
-      console.log(`[TRAINEE LOOKUP] Searching for trainee with authorizationCode=${normalizedCode}`);
+      console.log(`[AUTH CODE] AuthorizationCode found. trainer=${invitationCode.trainer?._id}`);
+      console.log(`[AUTH CODE] Searching trainee collection for authorizationCode=${normalizedCode}`);
       trainee = await Trainee.findOne({
-        authorizationCode: normalizedCode
+        authorizationCode: { $regex: `^${escapeRegex(normalizedCode)}$`, $options: 'i' }
       });
 
       if (trainee) {
@@ -466,12 +485,13 @@ exports.loginTrainee = async (req, res) => {
       }
 
       // Only consume the code AFTER successful trainee creation/update
-      console.log(`[CODE CONSUMPTION] Marking code as used code=${normalizedCode}`);
+      console.log(`[AUTH CODE] Marking code as used code=${normalizedCode}`);
       await consumeAuthorizationCode(normalizedCode);
-      console.log(`[CODE CONSUMED] Code marked as used/revoked`);
+      console.log(`[AUTH CODE] Code marked as used/revoked`);
 
-      console.log(`[TRAINEE LINKED] traineeId=${trainee._id} coachId=${trainee.trainer}`);
-      console.log(`[JWT GENERATED] token for traineeId=${trainee._id}`);
+      console.log(`[AUTH CODE] Trainee linked traineeId=${trainee._id} coachId=${trainee.trainer}`);
+      console.log(`[AUTH CODE] JWT generated for traineeId=${trainee._id}`);
+      console.log(`[AUTH CODE] Token returned for traineeId=${trainee._id}`);
       return res.json(buildAuthPayload(trainee, 'trainee'));
     }
 
